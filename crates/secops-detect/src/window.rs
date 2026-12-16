@@ -89,6 +89,13 @@ impl Windows {
         }
     }
 
+    /// Whether any distinct value still in the group satisfies `pred`.
+    pub(crate) fn any_value(&self, key: &str, pred: impl Fn(&str) -> bool) -> bool {
+        self.groups
+            .get(key)
+            .is_some_and(|g| g.values.keys().any(|v| pred(v)))
+    }
+
     /// Empties the group and returns the newest event ids, so one burst alerts once.
     pub(crate) fn take(&mut self, key: &str) -> Vec<Uuid> {
         let Some(g) = self.groups.remove(key) else {

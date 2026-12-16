@@ -3,7 +3,7 @@
 
 export const VIEWS = [
   ['insight', 'Insight'], ['filters', 'Ingest filters'], ['suppressions', 'Suppressions'],
-  ['known-good', 'Known good'], ['edge', 'Edge filters'], ['changes', 'Changes'],
+  ['baseline', 'Baseline'], ['known-good', 'Known good'], ['edge', 'Edge filters'], ['changes', 'Changes'],
 ];
 
 export const OPS = ['eq', 'ne', 'contains', 'startswith', 'endswith', 'regex', 'cidr', 'in', 'in_list', 'exists'];
@@ -126,3 +126,42 @@ export function suppressionBody(v) {
 
 // A stable key of an editor's content: Save stays off until a dry run of this exact content.
 export const contentKey = (body) => JSON.stringify(body);
+
+// ---------- learned baseline ----------
+
+// What a baseline group covers, in one line: its entities, then the port
+// (network rules) or a note that the summary is matched too.
+export function scopeText(scope) {
+  if (!scope) return '';
+  let t = (scope.entities || []).join(' ');
+  if (scope.port) t += ` port ${scope.port}${scope.proto ? '/' + scope.proto : ''}`;
+  else if (scope.summary) t += ' (same summary)';
+  return t;
+}
+
+// How far a group is towards a candidate: hours and days seen against the settings.
+export function progressText(evidence, settings) {
+  const e = evidence || {};
+  const s = settings || {};
+  return `${e.hours || 0} hours on ${e.days || 0} day${e.days === 1 ? '' : 's'} (needs ${s.min_hours} on ${s.min_days})`;
+}
+
+// The mode in words for the page header: groups with a public address follow
+// the lower of mode and public_mode.
+const MODE_ORDER = { off: 0, propose: 1, auto: 2 };
+const MODE_WORDS = { auto: 'made automatically', propose: 'proposed for approval', off: 'not learned' };
+export function modeText(mode, publicMode) {
+  if (mode === 'off') return 'Off: nothing is learned; active entries are still guarded.';
+  const pub = (MODE_ORDER[publicMode] ?? 1) < MODE_ORDER[mode] ? publicMode : mode;
+  return `Internal-only groups: ${MODE_WORDS[mode]}. Groups with a public address or a domain: ${MODE_WORDS[pub] || MODE_WORDS.propose}.`;
+}
+
+// The guard's last answer in a few words.
+export function guardText(g) {
+  if (!g) return 'not checked yet';
+  if (!g.passed) return `failed: ${(g.reasons || []).join('; ')}`;
+  return (g.warnings || []).length ? `passed, with ${g.warnings.length} check${g.warnings.length > 1 ? 's' : ''} inactive` : 'passed';
+}
+
+// Rule eligibility in a word, for the badge.
+export const eligibilityLabel = (r) => (r.source === 'blocked' ? 'never' : r.eligible ? (r.opted_in ? 'opted in' : 'eligible') : (r.source === 'override' ? 'opted out' : 'not eligible'));

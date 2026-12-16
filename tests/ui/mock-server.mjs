@@ -1849,6 +1849,7 @@ function noiseState(now) {
     ],
     held: 3,
     suppressions: [
+      { id: 'bl-5d1c0e2a9b7f4410', name: 'Baseline: ndr-ssh-nonstandard-port host:sensor-1 ip:10.20.0.10 ip:10.20.0.30 port 2222/tcp', rule: 'ndr-ssh-nonstandard-port', conditions: [{ field: 'entities', op: 'eq', value: 'host:sensor-1,ip:10.20.0.10,ip:10.20.0.30' }, { field: 'destination.port', op: 'eq', value: '2222' }, { field: 'network.transport', op: 'eq', value: 'tcp' }], reason: 'Learned baseline: seen in 71 hours on 3 days, 1291 alerts, no escalation; the guard passed', author: 'baseline', created: t(20), expires: t(-24 * 89), enabled: true, origin: 'baseline', suppressed_24h: 287, suppressed_7d: 1004 },
       { id: 'forge-ssh', name: 'HA to forge over SSH', rule: 'ndr-ssh-nonstandard-port', conditions: [{ field: 'ip', op: 'eq', value: '10.0.20.10' }], reason: 'Expected git over SSH.', author: 'admin', created: t(30), enabled: true, suppressed_24h: 11, suppressed_7d: 63 },
     ],
     suppressed: [
@@ -1865,9 +1866,106 @@ function noiseState(now) {
   };
 }
 
-function noiseRoutes({ st, p, method, Q, body, send, admin, analyst, audit }) {
+// The learned baseline (docs/API.md "Learned baseline"): example hosts and
+// documentation addresses only.
+function baselineState(now) {
+  const t = (h) => iso(now - h * 3600e3);
+  const ev = (hours, days, alerts, extra = {}) => ({ hours, days, alerts, suppressed: 0, incidents: 0, escalated: 0, first_seen: t(days * 24), last_seen: t(0.2), ...extra });
+  const pass = (warn) => ({ time: t(0.02), passed: true, reasons: [], warnings: warn ? ['intel screening is inactive: the indicator store has no active indicators'] : [] });
+  const g = (id, rule, entities, status, o = {}) => ({
+    id, scope: { rule_id: rule, entities, ...(o.scope || {}) }, status, internal: o.internal ?? true, title: o.title || rule, sample: o.sample || rule,
+    first_seen: t(o.age || 72), last_seen: t(0.2), alerts: o.alerts || 100, max_severity: 'low', evidence: o.evidence || ev(30, 2, 100), guard: o.guard ?? null,
+    note: o.note || '', activated: o.activated || null, approved_by: o.approved_by || null, expires: o.expires || null, last_clean: o.last_clean || null,
+    revoked: o.revoked || null, revoked_by: o.revoked_by || null, mode: o.internal === false ? 'propose' : 'auto', suppressed_24h: o.s24 || 0, suppressed_7d: o.s7 || 0,
+  });
+  return {
+    groups: [
+      g('bl-5d1c0e2a9b7f4410', 'ndr-ssh-nonstandard-port', ['host:sensor-1', 'ip:10.20.0.10', 'ip:10.20.0.30'], 'active', { scope: { port: '2222', proto: 'tcp' }, evidence: ev(71, 3, 1291, { suppressed: 1004 }), guard: pass(true), note: 'made automatically', activated: t(20), expires: t(-24 * 89), last_clean: t(0.02), s24: 287, s7: 1004 }),
+      g('bl-0a4e9c1d2b3f5867', 'ndr.beacon', ['ip:10.20.0.1', 'ip:10.20.0.255'], 'active', { scope: { port: '10001', proto: 'udp' }, evidence: ev(72, 3, 25920), guard: pass(true), note: 'made automatically', activated: t(30), expires: t(-24 * 88), last_clean: t(0.02), s24: 8640, s7: 25920 }),
+      g('bl-7c2b8e0f1a6d3954', 'ndr.beacon', ['ip:10.20.0.40', 'ip:198.51.100.80'], 'proposed', { internal: false, scope: { port: '443', proto: 'tcp' }, evidence: ev(48, 2, 192), guard: pass(true), note: 'waits for an admin: it names a public address or a domain' }),
+      g('bl-2f9a1c7e5b0d8463', 'new-listening-service', ['host:app-2', 'process:systemd'], 'learning', { scope: { summary: '^New listening service: Listening on Example Socket\\.$' }, evidence: ev(9, 1, 9), note: 'seen in 9 of 24 hours and 1 of 2 days' }),
+      g('bl-9e3d5a0b7c1f2468', 'ndr.beacon', ['ip:10.20.0.41', 'ip:203.0.113.66'], 'refused', { internal: false, scope: { port: '443', proto: 'tcp' }, evidence: ev(50, 3, 300), guard: { time: t(0.5), passed: false, reasons: ['ip:203.0.113.66 matches the active ip indicator 203.0.113.66 from example-feed'], warnings: [] }, note: 'refused by the guard: ip:203.0.113.66 matches the active ip indicator 203.0.113.66 from example-feed' }),
+      g('bl-4b6c8d0e2f1a3579', 'ueba.rare-process', ['host:build-1', 'process:/usr/bin/example-tool'], 'revoked', { scope: { summary: '^Rare process /usr/bin/example-tool on build-1$' }, note: 'the guard failed: host:build-1 was named by the high alert edr-reverse-shell', revoked: t(5), revoked_by: 'baseline', activated: t(200) }),
+    ],
+    overrides: {},
+    defaults: ['ndr.beacon', 'ndr.new-destination', 'ndr.rare-ja4', 'ndr.cert-self-signed', 'ndr.cert-expired', 'ndr.cert-mismatch', 'ndr.dns-nxdomain', 'ndr-ssh-nonstandard-port', 'ndr-dns-new-domain-entropy', 'new-listening-service', 'ueba.*'],
+    lastRun: t(0.4),
+  };
+}
+
+const BLOCKED_RULE = /^(intel\.|ioc-|dns-ioc-domain$|ndr-tls-intel-match$|deception|edr-canary-touched$|integrity|audit-log-cleared$|contain|edr-isolation-applied$|patching-|edr-kev-vulnerable-package$|crown|linux-crown-|forge-|vault-|esxi-|vcenter-|ha-|cloudflare-|rba\.|noise\.)/;
+
+function baselineRoutes({ st, p, method, body, send, admin, analyst, audit, me }) {
+  const B = (st.baseline ||= baselineState(st.now));
+  let m;
+  const eligibility = (rule) => {
+    if (BLOCKED_RULE.test(rule)) return { rule_id: rule, eligible: false, source: 'blocked', reason: 'never baselined', opted_in: false };
+    if (rule in B.overrides) return { rule_id: rule, eligible: B.overrides[rule], source: 'override', reason: B.overrides[rule] ? 'opted in by an admin' : 'opted out by an admin', opted_in: B.overrides[rule] };
+    const on = B.defaults.some((d) => (d.endsWith('*') ? rule.startsWith(d.slice(0, -1)) : rule === d));
+    return { rule_id: rule, eligible: on, source: 'default', reason: on ? 'behavioral or anomaly rule, low and medium alerts' : 'not on the eligible list', opted_in: false };
+  };
+  if (p === '/api/noise/baseline' && method === 'GET') {
+    const rules = [...new Set([...B.defaults, ...Object.keys(B.overrides), ...B.groups.map((g) => g.scope.rule_id)])].sort()
+      .map((r) => ({ ...eligibility(r), groups: B.groups.filter((g) => g.scope.rule_id === r).length }));
+    const counts = {};
+    for (const g of B.groups) counts[g.status] = (counts[g.status] || 0) + 1;
+    const pick = (...s) => B.groups.filter((g) => s.includes(g.status));
+    return send(200, {
+      enabled: true, mode: 'auto', public_mode: 'propose',
+      settings: { mode: 'auto', public_mode: 'propose', min_hours: 24, min_days: 2, lookback_days: 14, internal_expiry_days: 90, public_expiry_days: 30, max_per_rule: 50, max_per_entity: 20, eligible_rules: B.defaults, run_minutes: 60 },
+      intel: { active: false, indicators: 0 }, geo: { active: true }, counts, last_run: B.lastRun, last_report: null, rules,
+      candidates: [...pick('proposed', 'refused'), ...pick('learning')], active: pick('active'), revoked: pick('revoked'),
+    });
+  }
+  if (p === '/api/noise/baseline/run' && method === 'POST') {
+    if (admin()) return;
+    B.lastRun = iso(Date.now());
+    audit('noise.baseline.run', 'baseline', '0 made, 0 proposed, 0 refused, 0 revoked, 0 expired');
+    return send(200, { activated: [], proposed: [], refused: [], expired: [], renewed: 0, revoked_ids: [] });
+  }
+  if ((m = /^\/api\/noise\/baseline\/rules\/(.+)$/.exec(p)) && method === 'PUT') {
+    if (admin()) return;
+    const rule = decodeURIComponent(m[1]);
+    if (BLOCKED_RULE.test(rule)) return send(400, { error: `${rule} is never baselined` });
+    if (body.eligible === null || body.eligible === undefined) delete B.overrides[rule];
+    else B.overrides[rule] = !!body.eligible;
+    audit('noise.baseline.rule', rule, body.eligible === null ? 'default' : body.eligible ? 'opted in' : 'opted out');
+    return send(200, eligibility(rule));
+  }
+  if ((m = /^\/api\/noise\/baseline\/([^/]+)(?:\/(approve|revoke))?$/.exec(p))) {
+    const g = B.groups.find((x) => x.id === m[1]);
+    if (!g) return send(404, { error: 'No such baseline.' });
+    const now = iso(Date.now());
+    if (m[2] === 'approve' && method === 'POST') {
+      if (admin()) return;
+      if (g.status !== 'proposed') return send(400, { error: `baseline ${g.id} is ${g.status}; only a proposed one can be approved` });
+      Object.assign(g, { status: 'active', activated: now, approved_by: me.username, last_clean: now, note: `approved by ${me.username}`, expires: iso(Date.now() + 30 * 864e5) });
+      audit('noise.baseline.approve', g.id);
+      return send(200, g);
+    }
+    if (m[2] === 'revoke' && method === 'POST') {
+      if (analyst()) return;
+      if (g.status !== 'active' && g.status !== 'proposed') return send(400, { error: `baseline ${g.id} is ${g.status}, not active or proposed` });
+      const reason = body.reason ? `revoked by ${me.username}: ${body.reason}` : `revoked by ${me.username}`;
+      Object.assign(g, { status: 'revoked', revoked: now, revoked_by: me.username, note: reason });
+      audit('noise.baseline.revoke', g.id, reason);
+      return send(200, { group: g, reason, suppressed: { count: g.suppressed_7d, first: null, last: null, samples: [] } });
+    }
+    if (!m[2] && method === 'DELETE') {
+      if (admin()) return;
+      if (g.status === 'active') return send(400, { error: 'revoke an active baseline before forgetting it' });
+      B.groups = B.groups.filter((x) => x !== g);
+      audit('noise.baseline.forget', g.id, g.status);
+      return send(204);
+    }
+  }
+  return send(404, { error: 'No such baseline route.' });
+}
+
+function noiseRoutes({ st, p, method, Q, body, send, admin, analyst, audit, me }) {
   const N = (st.noise ||= noiseState(st.now));
   let m;
+  if (p.startsWith('/api/noise/baseline')) return baselineRoutes({ st, p, method, body, send, admin, analyst, audit, me });
   const toml = (f) => `[sensor.filter]\nskip_kinds = [${f.skip_kinds.map((x) => JSON.stringify(x)).join(', ')}]\nignore_hosts = [${f.ignore_hosts.map((x) => JSON.stringify(x)).join(', ')}]\nignore_nets = [${f.ignore_nets.map((x) => JSON.stringify(x)).join(', ')}]\nignore_ports = [${f.ignore_ports.join(', ')}]\ncapture_filter = ${JSON.stringify(f.capture_filter)}\n`;
   const refused = (b) => (b.match?.conditions || []).some((c) => c.op !== 'ne' && ((c.field === 'kind' && /^(alert|audit|edr\.|deception|canary)/.test(c.value || '')) || (c.field === 'source' && c.value === 'airgap-secops')));
   const zero = { matched: 0, dropped: 0, aggregated: 0 };
@@ -1918,6 +2016,7 @@ function noiseRoutes({ st, p, method, Q, body, send, admin, analyst, audit }) {
     if (analyst()) return;
     const i = N.suppressions.findIndex((s) => s.id === m[1]);
     if (i < 0) return send(404, { error: 'No such suppression.' });
+    if (N.suppressions[i].origin === 'baseline') return send(409, { error: `${m[1]} is a learned baseline entry; revoke it on the Baseline view` });
     if (method === 'DELETE') { N.suppressions.splice(i, 1); audit('noise.suppression.delete', m[1]); return send(204); }
     if (method === 'PATCH') { N.suppressions[i].enabled = !!body.enabled; audit('noise.suppression.toggle', m[1]); return send(200, N.suppressions[i]); }
     if (method === 'PUT') { Object.assign(N.suppressions[i], { name: body.name, rule: body.rule || '', tag: body.tag || '', conditions: body.conditions, reason: body.reason }); audit('noise.suppression.update', m[1]); return send(200, N.suppressions[i]); }

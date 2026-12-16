@@ -342,6 +342,10 @@ Suppressions and throttles:
 
 ![Suppressions and throttles](shots/noise-suppressions.png)
 
+Learned baseline: candidates, active entries with their evidence, revoked entries and per-rule eligibility:
+
+![Learned baseline](shots/noise-baseline.png)
+
 Known-good lists:
 
 ![Known-good lists](shots/noise-known-good.png)

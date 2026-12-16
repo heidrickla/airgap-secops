@@ -21,6 +21,8 @@ struct Grouping {
     by: Vec<String>,
     distinct: Option<String>,
     within: i64,
+    /// The distinct values must include a public address.
+    require_public: bool,
 }
 
 struct Stream {
@@ -79,6 +81,7 @@ fn grouping(
         by: by.to_vec(),
         distinct: distinct.cloned(),
         within: within.secs(),
+        require_public: false,
     })
 }
 
@@ -124,7 +127,16 @@ fn compile_entry(rule: Rule) -> Result<Entry, RuleError> {
             }
             let threshold = match &rule.threshold {
                 Some(t) => {
-                    let g = grouping(id, t.count, t.within, &t.by, t.distinct.as_ref())?;
+                    let mut g = grouping(id, t.count, t.within, &t.by, t.distinct.as_ref())?;
+                    if t.require_public {
+                        if t.distinct.is_none() {
+                            return Err(RuleError::invalid(
+                                id,
+                                "`require_public` needs `distinct` naming an address field",
+                            ));
+                        }
+                        g.require_public = true;
+                    }
                     state.thr = Some(Windows::new(g.within));
                     Some(g)
                 }
@@ -192,6 +204,38 @@ fn lock(m: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
 }
 
 /// Group key from the `by` fields; None when the event lacks one (it cannot be grouped).
+/// Whether a text value is an address outside the private (RFC 1918, CGNAT,
+/// IPv6 unique local), loopback, link-local and unspecified ranges. The
+/// documentation ranges count as public: they stand in for public addresses
+/// in rule tests and examples.
+fn is_public_ip(v: &str) -> bool {
+    use std::net::IpAddr;
+    let Ok(ip) = v.trim().parse::<IpAddr>() else {
+        return false;
+    };
+    let ip = match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        v4 => v4,
+    };
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || (o[0] == 100 && (o[1] & 0xc0) == 64))
+        }
+        IpAddr::V6(v6) => {
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local())
+        }
+    }
+}
+
 fn group_key(by: &[String], ev: &Event) -> Option<String> {
     let mut key = String::new();
     for f in by {
@@ -322,7 +366,9 @@ impl Engine {
                         let distinct = g.distinct.is_some();
                         if let Some(w) = state.thr.as_mut() {
                             w.push(&key, t, ev.id, value);
-                            if w.count(&key, t, distinct) >= g.count {
+                            if w.count(&key, t, distinct) >= g.count
+                                && (!g.require_public || w.any_value(&key, is_public_ip))
+                            {
                                 let ids = w.take(&key);
                                 let what = match &g.distinct {
                                     Some(f) => format!("{} distinct {f} values", g.count),
@@ -563,6 +609,50 @@ mod tests {
             n += eng.evaluate(&ev(t, u, "9.9.9.9", "login_failure")).len();
         }
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn require_public_ignores_groups_of_internal_addresses_only() {
+        let yaml = format!(
+            "{BASE}detection:\n  s: {{action: login_success}}\n  condition: s\nthreshold: {{count: 2, within: 1m, by: [user], distinct: src_ip, require_public: true}}\n"
+        );
+        let eng = Engine::new(vec![rule(&yaml)]).unwrap();
+        let mut n = 0;
+        for (t, ip) in [
+            (0, "10.0.0.5"),
+            (1, "127.0.0.1"),
+            (2, "192.168.1.9"),
+            (3, "::1"),
+        ] {
+            n += eng.evaluate(&ev(t, "bob", ip, "login_success")).len();
+        }
+        assert_eq!(n, 0, "internal and loopback addresses are not travel");
+        // A public address joining the window fires once.
+        let a = eng.evaluate(&ev(4, "bob", "203.0.113.9", "login_success"));
+        assert_eq!(a.len(), 1);
+        // Without require_public the same internal pair fires.
+        let plain = Engine::new(vec![rule(&format!(
+            "{BASE}detection:\n  s: {{action: login_success}}\n  condition: s\nthreshold: {{count: 2, within: 1m, by: [user], distinct: src_ip}}\n"
+        ))])
+        .unwrap();
+        let n: usize = [(0, "10.0.0.5"), (1, "127.0.0.1")]
+            .into_iter()
+            .map(|(t, ip)| plain.evaluate(&ev(t, "bob", ip, "login_success")).len())
+            .sum();
+        assert_eq!(n, 1);
+        // It needs distinct.
+        assert!(
+            Rule::from_yaml(&format!(
+                "{BASE}detection:\n  s: {{a: b}}\n  condition: s\nthreshold: {{count: 2, within: 1m, require_public: true}}\n"
+            ))
+            .is_err()
+        );
+        assert!(is_public_ip("198.51.100.4") && is_public_ip("2001:db8::1"));
+        assert!(
+            !is_public_ip("100.64.0.1")
+                && !is_public_ip("fd00::1")
+                && !is_public_ip("::ffff:10.0.0.1")
+        );
     }
 
     #[test]

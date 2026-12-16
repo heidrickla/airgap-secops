@@ -290,6 +290,7 @@ impl Config {
         cfg.ndr.analytics()?;
         cfg.deception.check()?;
         cfg.geo.validate()?;
+        cfg.noise.baseline.validate().map_err(anyhow::Error::msg)?;
         anyhow::ensure!(
             cfg.intel.score_floor <= 99,
             "intel.score_floor must be between 0 and 99"

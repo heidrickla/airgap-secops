@@ -16,10 +16,11 @@ use axum::{Json, Router};
 use rusqlite::params;
 use secops_core::edge::{EdgeFilter, parse_capture_filter};
 use secops_core::{Event, TimeRange};
+use secops_filter::baseline::{self, Status};
 use secops_filter::ingest::{FilterInput, FilterRule};
 use secops_filter::insight::ReportInput;
 use secops_filter::knowngood::ListKind;
-use secops_filter::suppress::{SuppressionInput, Throttle};
+use secops_filter::suppress::{Origin, SuppressionInput, Throttle};
 use secops_filter::{FilterError, ingest, insight, knowngood, suppress};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -68,6 +69,15 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/noise/edge", get(edge).put(edge_put))
         .route("/api/noise/edge/check", post(edge_check))
         .route("/api/noise/changes", get(changes))
+        .route("/api/noise/baseline", get(baseline_view))
+        .route("/api/noise/baseline/run", post(baseline_run))
+        .route("/api/noise/baseline/rules/{rule}", put(baseline_rule))
+        .route("/api/noise/baseline/{id}/approve", post(baseline_approve))
+        .route("/api/noise/baseline/{id}/revoke", post(baseline_revoke))
+        .route(
+            "/api/noise/baseline/{id}",
+            axum::routing::delete(baseline_forget),
+        )
 }
 
 fn filter_error(e: FilterError) -> ApiError {
@@ -366,6 +376,17 @@ async fn suppressions(State(app): State<Arc<App>>, _a: Auth) -> ApiResult<Respon
     .await
 }
 
+/// A baseline entry is changed only through `/api/noise/baseline`.
+fn managed_elsewhere(s: &suppress::Suppression) -> ApiResult<()> {
+    if s.origin == Origin::Baseline {
+        return Err(ApiError::conflict(format!(
+            "{} is a learned baseline entry; revoke it on the Baseline view",
+            s.id
+        )));
+    }
+    Ok(())
+}
+
 fn save_suppression(
     app: &App,
     user: &str,
@@ -410,6 +431,7 @@ async fn suppression_update(
         let old = suppress::get(&app.db(), &id)
             .map_err(filter_error)?
             .ok_or_else(|| ApiError::not_found("suppression"))?;
+        managed_elsewhere(&old)?;
         b.id = id.clone();
         let s = save_suppression(&app, &user, b, Some(old))?;
         app.audit(&user, "noise.suppression.update", &s.id, &summary(&s));
@@ -431,6 +453,7 @@ async fn suppression_toggle(
             let mut s = suppress::get(&conn, &id)
                 .map_err(filter_error)?
                 .ok_or_else(|| ApiError::not_found("suppression"))?;
+            managed_elsewhere(&s)?;
             s.enabled = t.enabled;
             suppress::put(&conn, &s, OffsetDateTime::now_utc()).map_err(filter_error)?;
             s
@@ -450,7 +473,13 @@ async fn suppression_delete(
 ) -> ApiResult<Response> {
     let user = a.require(Role::Analyst)?.username.clone();
     blocking(move || {
-        let s = suppress::delete(&app.db(), &id).map_err(filter_error)?;
+        let s = {
+            let conn = app.db();
+            if let Some(s) = suppress::get(&conn, &id).map_err(filter_error)? {
+                managed_elsewhere(&s)?;
+            }
+            suppress::delete(&conn, &id).map_err(filter_error)?
+        };
         reload(&app)?;
         app.audit(&user, "noise.suppression.delete", &id, &summary(&s));
         Ok(StatusCode::NO_CONTENT.into_response())
@@ -928,6 +957,236 @@ async fn changes(
             })?
             .collect::<rusqlite::Result<Vec<Value>>>()?;
         Ok(Json(rows).into_response())
+    })
+    .await
+}
+
+// --- learned baseline ------------------------------------------------------------
+
+/// Learning groups shown at most, the most advanced first.
+const LEARNING_SHOWN: usize = 100;
+
+async fn baseline_view(State(app): State<Arc<App>>, _a: Auth) -> ApiResult<Response> {
+    blocking(move || {
+        let now = OffsetDateTime::now_utc();
+        let cfg = &app.noise.cfg.baseline;
+        let intel = app.baseline_intel(now);
+        let conn = app.db();
+        let all = baseline::list(&conn, &[], usize::MAX).map_err(filter_error)?;
+        let day: BTreeMap<String, u64> =
+            suppress::suppressed_counts(&conn, now - Duration::hours(24))
+                .map_err(filter_error)?
+                .into_iter()
+                .collect();
+        let week: BTreeMap<String, u64> =
+            suppress::suppressed_counts(&conn, now - Duration::days(7))
+                .map_err(filter_error)?
+                .into_iter()
+                .collect();
+        let counts = baseline::counts(&conn).map_err(filter_error)?;
+        drop(conn);
+        let overrides = app.noise.baseline.overrides();
+        let view = |g: &baseline::Group| {
+            let mut v = serde_json::to_value(g).unwrap_or(Value::Null);
+            v["mode"] = json!(cfg.mode_for(g.internal).as_str());
+            v["suppressed_24h"] = json!(day.get(&g.id).copied().unwrap_or(0));
+            v["suppressed_7d"] = json!(week.get(&g.id).copied().unwrap_or(0));
+            v
+        };
+        let pick = |st: &[Status]| -> Vec<Value> {
+            all.iter().filter(|g| st.contains(&g.status)).map(&view).collect()
+        };
+        let mut learning: Vec<&baseline::Group> =
+            all.iter().filter(|g| g.status == Status::Learning).collect();
+        learning.sort_by(|a, b| {
+            (b.evidence.hours, b.evidence.days, b.last_seen)
+                .cmp(&(a.evidence.hours, a.evidence.days, a.last_seen))
+        });
+        let mut candidates = pick(&[Status::Proposed, Status::Refused]);
+        candidates.extend(learning.into_iter().take(LEARNING_SHOWN).map(&view));
+        // Per-rule eligibility: the defaults, every override, and every rule
+        // with a group.
+        let mut rules: BTreeMap<String, usize> = BTreeMap::new();
+        for p in &cfg.eligible_rules {
+            rules.entry(p.clone()).or_default();
+        }
+        for r in overrides.keys() {
+            rules.entry(r.clone()).or_default();
+        }
+        for g in &all {
+            *rules.entry(g.scope.rule_id.clone()).or_default() += 1;
+        }
+        let rules: Vec<Value> = rules
+            .into_iter()
+            .map(|(r, n)| {
+                let mut v = serde_json::to_value(baseline::rule_eligibility(&r, cfg, &overrides))
+                    .unwrap_or(Value::Null);
+                v["groups"] = json!(n);
+                v
+            })
+            .collect();
+        let last = app.noise.baseline.last_report();
+        Ok(Json(json!({
+            "enabled": app.noise.cfg.enabled,
+            "mode": cfg.mode.as_str(),
+            "public_mode": cfg.public_mode.as_str(),
+            "settings": cfg,
+            "intel": {"active": intel.count > 0, "indicators": intel.count},
+            "geo": {"active": app.geo.locator.has_data()},
+            "counts": counts,
+            "last_run": last.as_ref().map(|(t, _)| *t).map(|t| t.format(&time::format_description::well_known::Rfc3339).unwrap_or_default()),
+            "last_report": last.map(|(_, r)| r),
+            "rules": rules,
+            "candidates": candidates,
+            "active": pick(&[Status::Active]),
+            "revoked": pick(&[Status::Revoked]),
+        }))
+        .into_response())
+    })
+    .await
+}
+
+async fn baseline_run(State(app): State<Arc<App>>, a: Auth) -> ApiResult<Response> {
+    let user = a.require(Role::Admin)?.username.clone();
+    blocking(move || {
+        let rep = app.baseline_run(OffsetDateTime::now_utc(), &user)?;
+        app.audit(
+            &user,
+            "noise.baseline.run",
+            "baseline",
+            &format!(
+                "{} made, {} proposed, {} refused, {} revoked, {} expired",
+                rep.activated.len(),
+                rep.proposed.len(),
+                rep.refused.len(),
+                rep.revoked_ids.len(),
+                rep.expired.len()
+            ),
+        );
+        Ok(Json(rep).into_response())
+    })
+    .await
+}
+
+async fn baseline_approve(
+    State(app): State<Arc<App>>,
+    a: Auth,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    let user = a.require(Role::Admin)?.username.clone();
+    blocking(move || {
+        let now = OffsetDateTime::now_utc();
+        let g = {
+            let _g = app
+                .noise
+                .baseline
+                .lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let intel = app.baseline_intel(now);
+            let conn = app.db();
+            let facts = app.baseline_facts(&conn, intel);
+            baseline::approve(&conn, &app.noise.cfg.baseline, &facts, &id, &user, now)
+                .map_err(filter_error)?
+        };
+        reload(&app)?;
+        app.audit(&user, "noise.baseline.approve", &id, &summary(&g.scope));
+        Ok(Json(g).into_response())
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct RevokeBody {
+    #[serde(default)]
+    reason: String,
+}
+
+async fn baseline_revoke(
+    State(app): State<Arc<App>>,
+    a: Auth,
+    Path(id): Path<String>,
+    Json(b): Json<RevokeBody>,
+) -> ApiResult<Response> {
+    let user = a.require(Role::Analyst)?.username.clone();
+    blocking(move || {
+        let reason = match b.reason.trim() {
+            "" => format!("revoked by {user}"),
+            r => format!(
+                "revoked by {user}: {}",
+                r.chars().take(500).collect::<String>()
+            ),
+        };
+        let r = {
+            let _g = app
+                .noise
+                .baseline
+                .lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            baseline::revoke(&app.db(), &id, &reason, &user, OffsetDateTime::now_utc())
+                .map_err(filter_error)?
+        };
+        reload(&app)?;
+        app.audit(
+            &user,
+            "noise.baseline.revoke",
+            &id,
+            &format!("{reason}; it had suppressed {} alerts", r.lifetime.count),
+        );
+        Ok(Json(json!({
+            "group": r.group,
+            "reason": r.reason,
+            "suppressed": r.lifetime,
+        }))
+        .into_response())
+    })
+    .await
+}
+
+async fn baseline_forget(
+    State(app): State<Arc<App>>,
+    a: Auth,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    let user = a.require(Role::Admin)?.username.clone();
+    blocking(move || {
+        let g = baseline::forget(&app.db(), &id).map_err(filter_error)?;
+        app.audit(&user, "noise.baseline.forget", &id, g.status.as_str());
+        Ok(StatusCode::NO_CONTENT.into_response())
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct RuleBody {
+    /// true opts the rule in, false out, null returns it to the default.
+    eligible: Option<bool>,
+}
+
+async fn baseline_rule(
+    State(app): State<Arc<App>>,
+    a: Auth,
+    Path(rule): Path<String>,
+    Json(b): Json<RuleBody>,
+) -> ApiResult<Response> {
+    let user = a.require(Role::Admin)?.username.clone();
+    blocking(move || {
+        let now = OffsetDateTime::now_utc();
+        baseline::set_rule(&app.db(), &rule, b.eligible, &user, now).map_err(filter_error)?;
+        reload(&app)?;
+        let what = match b.eligible {
+            Some(true) => "opted in",
+            Some(false) => "opted out",
+            None => "default",
+        };
+        app.audit(&user, "noise.baseline.rule", &rule, what);
+        let el = baseline::rule_eligibility(
+            &rule,
+            &app.noise.cfg.baseline,
+            &app.noise.baseline.overrides(),
+        );
+        Ok(Json(el).into_response())
     })
     .await
 }

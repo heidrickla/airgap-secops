@@ -256,6 +256,36 @@ dry_run_max_events = 200000
 # Days of hourly filter hit and volume counters kept.
 keep_days = 30
 
+[noise.baseline]
+# Learned baseline (docs/API.md, "Learned baseline"): alerts of eligible rules
+# that recur steadily on the same entities become tightly scoped suppressions,
+# after a guard checks every entity against threat intel, deception,
+# containment, incidents, geolocation and high alerts of other rules. Active
+# entries are checked every minute and revoked with an alert when one fails.
+# mode applies to groups whose addresses are all internal: "auto" makes the
+# entry, "propose" waits for an admin on the Noise page, "off" learns nothing
+# (active entries are still guarded). Groups with a public address or a domain
+# follow the lower of mode and public_mode, so by default they wait for an admin.
+mode = "auto"
+public_mode = "propose"
+# A group is a candidate once seen in this many distinct hours on this many
+# distinct days within the lookback window, never escalated.
+min_hours = 24
+min_days = 2
+lookback_days = 14
+# Entries expire unless the pattern is still seen and the guard still passes.
+internal_expiry_days = 90
+public_expiry_days = 30
+# Active entries at most per rule, and per address, domain or user.
+max_per_rule = 50
+max_per_entity = 20
+# Minutes between learning runs.
+run_minutes = 60
+# Rules eligible by default (a trailing * is a prefix). Admins opt rules in or
+# out on the Noise page; intel, deception, integrity, containment, patching and
+# crown-jewel rules are never eligible.
+eligible_rules = ["ndr.beacon", "ndr.new-destination", "ndr.rare-ja4", "ndr.cert-self-signed", "ndr.cert-expired", "ndr.cert-mismatch", "ndr.dns-nxdomain", "ndr-ssh-nonstandard-port", "ndr-dns-new-domain-entropy", "new-listening-service", "ueba.*"]
+
 [notify]
 # Email alerting for active malicious activity. Off until a relay is chosen;
 # nothing leaves the box while this is false.

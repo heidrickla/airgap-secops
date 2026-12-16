@@ -3,12 +3,30 @@ import assert from 'node:assert/strict';
 import {
   VIEWS, parseConditions, formatConditions, actionFrom, actionText, fmtSecs, pct, filterDryText,
   suppressionDryText, edgeFrom, filterBody, suppressionBody, contentKey,
+  scopeText, progressText, modeText, guardText, eligibilityLabel,
 } from '../../ui/noise-lib.js';
 import { createMock } from './mock-server.mjs';
 import { findChrome, launch, visit, evalJs, signIn } from './browser-lib.mjs';
 
-test('the Noise page has its six views', () => {
-  assert.deepEqual(VIEWS.map(([id]) => id), ['insight', 'filters', 'suppressions', 'known-good', 'edge', 'changes']);
+test('the Noise page has its seven views', () => {
+  assert.deepEqual(VIEWS.map(([id]) => id), ['insight', 'filters', 'suppressions', 'baseline', 'known-good', 'edge', 'changes']);
+});
+
+test('baseline scopes, progress, modes and guard results read in words', () => {
+  assert.equal(scopeText({ rule_id: 'ndr.beacon', entities: ['ip:10.20.0.1', 'ip:10.20.0.255'], port: '10001', proto: 'udp' }), 'ip:10.20.0.1 ip:10.20.0.255 port 10001/udp');
+  assert.equal(scopeText({ rule_id: 'new-listening-service', entities: ['host:app-2'], summary: '^x$' }), 'host:app-2 (same summary)');
+  assert.equal(progressText({ hours: 9, days: 1 }, { min_hours: 24, min_days: 2 }), '9 hours on 1 day (needs 24 on 2)');
+  assert.equal(modeText('auto', 'propose'), 'Internal-only groups: made automatically. Groups with a public address or a domain: proposed for approval.');
+  assert.equal(modeText('auto', 'auto'), 'Internal-only groups: made automatically. Groups with a public address or a domain: made automatically.');
+  assert.equal(modeText('propose', 'auto'), 'Internal-only groups: proposed for approval. Groups with a public address or a domain: proposed for approval.');
+  assert.match(modeText('off', 'auto'), /^Off/);
+  assert.equal(guardText(null), 'not checked yet');
+  assert.equal(guardText({ passed: true, reasons: [], warnings: ['intel'] }), 'passed, with 1 check inactive');
+  assert.equal(guardText({ passed: false, reasons: ['a', 'b'], warnings: [] }), 'failed: a; b');
+  assert.equal(eligibilityLabel({ source: 'blocked', eligible: false }), 'never');
+  assert.equal(eligibilityLabel({ source: 'override', eligible: true, opted_in: true }), 'opted in');
+  assert.equal(eligibilityLabel({ source: 'override', eligible: false }), 'opted out');
+  assert.equal(eligibilityLabel({ source: 'default', eligible: true }), 'eligible');
 });
 
 test('conditions parse from lines and print back the same', () => {
@@ -100,6 +118,31 @@ test('the mock refuses filters on alerts, viewers cannot write, and changes are 
   }
 });
 
+test('the mock baseline routes approve, revoke, forget and refuse what the server refuses', async () => {
+  const mock = createMock();
+  const base = await mock.listen(0);
+  try {
+    const call = await session(base);
+    const v = (await call('GET', '/api/noise/baseline')).body;
+    assert.equal(v.intel.active, false);
+    const proposed = v.candidates.find((g) => g.status === 'proposed');
+    assert.equal((await call('POST', `/api/noise/baseline/${proposed.id}/approve`, {})).body.status, 'active');
+    assert.equal((await call('POST', `/api/noise/baseline/${proposed.id}/approve`, {})).status, 400);
+    assert.equal((await call('DELETE', `/api/noise/baseline/${proposed.id}`)).status, 400, 'an active one is revoked first');
+    assert.equal((await call('POST', `/api/noise/baseline/${proposed.id}/revoke`, { reason: 'test' })).body.group.status, 'revoked');
+    assert.equal((await call('DELETE', `/api/noise/baseline/${proposed.id}`)).status, 204);
+    assert.equal((await call('PUT', '/api/noise/baseline/rules/intel.retrohunt', { eligible: true })).status, 400);
+    assert.equal((await call('PUT', '/api/noise/baseline/rules/sigma-0a1b', { eligible: true })).body.opted_in, true);
+    const entry = (await call('GET', '/api/noise/suppressions')).body.suppressions.find((x) => x.origin === 'baseline');
+    assert.equal((await call('PATCH', `/api/noise/suppressions/${entry.id}`, { enabled: false })).status, 409);
+    const viewer = await session(base, 'viewer');
+    assert.equal((await viewer('POST', '/api/noise/baseline/run', {})).status, 403);
+    assert.equal((await viewer('GET', '/api/noise/baseline')).status, 200);
+  } finally {
+    await mock.close();
+  }
+});
+
 const chrome = findChrome();
 
 test('a new filter can only be saved after a dry run of what is in the editor', { skip: chrome ? false : 'no chrome installed', timeout: 120000 }, async () => {
@@ -126,6 +169,41 @@ test('a new filter can only be saved after a dry run of what is in the editor', 
     assert.equal(await evalJs(b, 'document.querySelectorAll("dialog[open]").length'), 0);
     assert.match(await evalJs(b, 'location.hash'), /#\/noise\/filters/);
     assert.match(await evalJs(b, 'document.querySelector("#view").innerText'), /ARP, changed/);
+  } finally {
+    await b.close();
+    await mock.close();
+  }
+});
+
+test('the Baseline view warns when intel screening is off, and approves and revokes entries', { skip: chrome ? false : 'no chrome installed', timeout: 120000 }, async () => {
+  const mock = createMock();
+  const base = await mock.listen(0);
+  const b = await launch(chrome);
+  const settle = 'new Promise((r) => setTimeout(r, 400))';
+  const text = 'document.querySelector("#view").innerText';
+  try {
+    await signIn(b, base);
+    await visit(b, `${base}/index.html#/noise/baseline`);
+    assert.deepEqual(b.errors, []);
+    assert.match(await evalJs(b, 'document.querySelector("#bl-intel").innerText'), /Intel screening is inactive/);
+    assert.match(await evalJs(b, text), /Internal-only groups: made automatically/);
+    assert.match(await evalJs(b, text), /ndr-ssh-nonstandard-port/);
+    assert.match(await evalJs(b, text), /port 2222\/tcp/);
+    assert.match(await evalJs(b, text), /refused by the guard: ip:203\.0\.113\.66 matches/);
+    // Approving the proposal moves it to the active entries.
+    const activeRows = 'document.querySelectorAll("[data-blrevoke]").length';
+    const before = await evalJs(b, activeRows);
+    await evalJs(b, `document.querySelector('[data-blapprove]').click(); ${settle}`);
+    assert.equal(await evalJs(b, 'document.querySelectorAll("[data-blapprove]").length'), 0);
+    assert.equal(await evalJs(b, activeRows), before, 'the Decline button became a Revoke button');
+    // Revoking an entry asks first, then lists it as revoked.
+    await evalJs(b, `document.querySelector('button.danger[data-blrevoke]').click(); ${settle}`);
+    assert.equal(await evalJs(b, 'document.querySelectorAll("dialog[open]").length'), 1);
+    await evalJs(b, `document.querySelector('dialog[open] [data-yes]').click(); ${settle}`);
+    assert.match(await evalJs(b, text), /revoked by admin/);
+    // The eligibility table offers no switch for rules that are never baselined.
+    assert.equal(await evalJs(b, 'document.querySelector(\'[data-blrule="intel.retrohunt"]\')'), null);
+    assert.deepEqual(b.errors, []);
   } finally {
     await b.close();
     await mock.close();

@@ -55,7 +55,7 @@ The audit log, alerts, incident timelines, incidents and sealed event days are c
 
 ## Noise control
 
-Ingest filters (drop, keep or strip fields, sample, aggregate), alert suppressions and throttling, known-good lists and edge filters that agents and the sensor apply before sending. The UI saves a new filter only after a dry run, and security-relevant events (alerts, audit, deception, detections, intel hits) never reach a filter. The Noise page ranks rules, sources, hosts and kinds by volume and suggests suppressions for rules with false positives.
+Ingest filters (drop, keep or strip fields, sample, aggregate), alert suppressions and throttling, known-good lists and edge filters that agents and the sensor apply before sending. The UI saves a new filter only after a dry run, and security-relevant events (alerts, audit, deception, detections, intel hits) never reach a filter. The Noise page ranks rules, sources, hosts and kinds by volume and suggests suppressions for rules with false positives. A learned baseline makes tightly scoped suppressions on its own for alerts that recur steadily on internal hosts (and proposes them for public addresses), after a guard checks every address, domain and user against threat intel, deception, containment, incidents, geolocation and high alerts; it keeps checking every minute and revokes an entry with an alert the moment one turns bad.
 
 ![Noise](shots/noise.png)
 

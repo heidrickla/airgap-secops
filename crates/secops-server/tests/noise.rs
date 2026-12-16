@@ -556,3 +556,219 @@ async fn noise_reduction_end_to_end() {
     let bg = s.bg.take().unwrap();
     bg.shutdown(&s.app).await;
 }
+
+/// A suppression whose condition is on a field of the triggering event
+/// (here `destination.port`) holds on the live path, where the alert is
+/// screened before its events are committed to the store, not only in a
+/// dry run made later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn suppression_reads_the_triggering_event_live() {
+    let s = Server::start().await;
+    let r = s
+        .call(
+            Method::POST,
+            "/api/noise/suppressions",
+            Some(json!({"name": "Backup SSH", "rule": "ndr-ssh-nonstandard-port", "conditions": [{"field": "ip", "op": "eq", "value": "10.40.0.5"}, {"field": "destination.port", "op": "eq", "value": "2222"}], "reason": "backup pushes over SSH on 2222"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let ssh = |port: &str| json!({"host": "sensor", "kind": "ndr.ssh", "src_ip": "10.40.0.9", "dst_ip": "10.40.0.5", "destination.port": port, "message": "ssh"});
+    s.ingest(vec![ssh("2222"), ssh("2200")], "live ssh").await;
+    // The other port alerts as usual; 2222 is suppressed and kept.
+    let raised = s
+        .until("the port 2200 alert", || async {
+            let a = s.alerts("ndr-ssh-nonstandard-port", "ip:10.40.0.5").await;
+            (!a.is_empty()).then_some(a)
+        })
+        .await;
+    assert_eq!(raised.len(), 1, "only the 2200 connection alerted");
+    let kept = s
+        .until("the suppressed alert event", || async {
+            let n = s
+                .count("kind=alert suppressed=true suppression_id=backup-ssh | stats count")
+                .await;
+            (n == 1).then_some(n)
+        })
+        .await;
+    assert_eq!(kept, 1);
+
+    let mut s = s;
+    let bg = s.bg.take().unwrap();
+    bg.shutdown(&s.app).await;
+}
+
+/// The learned baseline through the server: a steady internal group becomes
+/// a suppression that holds live, its entry cannot be edited as an ordinary
+/// suppression, and an indicator for a network holding one of its addresses
+/// revokes it at once with one alert naming it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn learned_baseline_end_to_end() {
+    use secops_core::{Alert, Event, Severity};
+    use secops_filter::baseline::{self, Scope};
+    let s = Server::start().await;
+    let now = time::OffsetDateTime::now_utc();
+
+    // Thirty hours of one SSH pair on port 2222, as the rule raises them.
+    // The documentation range is internal under the default geo settings.
+    let ssh_event = |t: time::OffsetDateTime| {
+        let mut e = Event::new("http", "sensor", "ssh");
+        e.kind = "ndr.ssh".into();
+        e.time = t;
+        e.src_ip = Some("10.40.0.9".into());
+        e.dst_ip = Some("198.51.100.20".into());
+        e.fields.insert("destination.port".into(), "2222".into());
+        e
+    };
+    let mut id = String::new();
+    for h in 0..30 {
+        let t = now - time::Duration::hours(31 - h);
+        let e = ssh_event(t);
+        let a = Alert {
+            id: uuid::Uuid::now_v7(),
+            time: t,
+            rule_id: "ndr-ssh-nonstandard-port".into(),
+            title: "SSH on a non-standard port".into(),
+            severity: Severity::Low,
+            risk: 10,
+            techniques: vec![],
+            entities: e.entities(),
+            event_ids: vec![e.id],
+            summary: "SSH on a non-standard port: ssh".into(),
+            incident_id: None,
+        };
+        let scope = Scope::of(&a, &[e]);
+        id = baseline::observe(&s.app.db(), &a, &scope, true, false, t)
+            .unwrap()
+            .unwrap();
+    }
+    let r = s
+        .call(Method::POST, "/api/noise/baseline/run", Some(json!({})))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["activated"], json!([id]));
+    let v = s.get("/api/noise/baseline").await;
+    assert_eq!(v["mode"], "auto");
+    assert_eq!(v["public_mode"], "propose");
+    assert_eq!(v["intel"]["active"], false);
+    let entry = &v["active"][0];
+    assert_eq!(entry["id"], id.as_str());
+    assert_eq!(entry["evidence"]["hours"], 30);
+    assert!(
+        entry["guard"]["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("intel screening is inactive"),
+        "{entry}"
+    );
+
+    // It holds live, for this pair and port only.
+    let ssh = |port: &str| json!({"host": "sensor", "kind": "ndr.ssh", "src_ip": "10.40.0.9", "dst_ip": "198.51.100.20", "destination.port": port, "message": "ssh"});
+    s.ingest(vec![ssh("2222"), ssh("2200")], "baseline ssh")
+        .await;
+    s.until("the port 2200 alert", || async {
+        (!s.alerts("ndr-ssh-nonstandard-port", "ip:198.51.100.20")
+            .await
+            .is_empty())
+        .then_some(())
+    })
+    .await;
+    assert_eq!(
+        s.alerts("ndr-ssh-nonstandard-port", "ip:198.51.100.20")
+            .await
+            .len(),
+        1
+    );
+    let q = format!("kind=alert suppressed=true suppression_id={id} | stats count");
+    s.until("the suppressed alert event", || async {
+        (s.count(&q).await == 1).then_some(())
+    })
+    .await;
+
+    // The entry is not edited, disabled or deleted as an ordinary suppression.
+    let path = format!("/api/noise/suppressions/{id}");
+    let r = s
+        .call(Method::PATCH, &path, Some(json!({"enabled": false})))
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    assert_eq!(
+        s.call(Method::DELETE, &path, None).await.status,
+        StatusCode::CONFLICT
+    );
+
+    // Rules from the blocked categories cannot be opted in; others can.
+    let r = s
+        .call(
+            Method::PUT,
+            "/api/noise/baseline/rules/intel.retrohunt",
+            Some(json!({"eligible": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    let r = s
+        .call(
+            Method::PUT,
+            "/api/noise/baseline/rules/sigma-0a1b",
+            Some(json!({"eligible": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["opted_in"], true);
+
+    // A network indicator holding the destination arrives: the next check
+    // revokes the entry and raises one alert naming it.
+    let r = s
+        .call(
+            Method::POST,
+            "/api/intel",
+            Some(json!({"type": "cidr", "value": "198.51.100.0/24", "source": "example-drop", "confidence": 90, "severity": "high", "tags": [], "description": "test network"})),
+        )
+        .await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let r = s
+        .call(Method::POST, "/api/noise/baseline/run", Some(json!({})))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // The per-minute check may have revoked it first; either way it is revoked once.
+    let revoked = s
+        .until("the revocation alert", || async {
+            let a = s.alerts(baseline::REVOKED_RULE, "ip:198.51.100.20").await;
+            (!a.is_empty()).then_some(a)
+        })
+        .await;
+    assert_eq!(revoked.len(), 1);
+    assert_eq!(revoked[0]["severity"], "high");
+    let summary = revoked[0]["summary"].as_str().unwrap();
+    assert!(summary.contains(&id), "{summary}");
+    assert!(summary.contains("198.51.100.0/24"), "{summary}");
+    assert!(summary.contains("suppressed 1 alerts"), "{summary}");
+    let v = s.get("/api/noise/baseline").await;
+    assert_eq!(v["intel"]["active"], true);
+    assert_eq!(v["revoked"][0]["id"], id.as_str());
+    assert!(v["active"].as_array().unwrap().is_empty());
+    let sups = s.get("/api/noise/suppressions").await;
+    assert!(
+        !sups["suppressions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["id"] == id.as_str())
+    );
+    let changes = s.get("/api/noise/changes").await;
+    let actions: Vec<&str> = changes
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["action"].as_str())
+        .collect();
+    for a in [
+        "noise.baseline.activate",
+        "noise.baseline.revoke",
+        "noise.baseline.rule",
+    ] {
+        assert!(actions.contains(&a), "{a} missing from {actions:?}");
+    }
+
+    let mut s = s;
+    let bg = s.bg.take().unwrap();
+    bg.shutdown(&s.app).await;
+}

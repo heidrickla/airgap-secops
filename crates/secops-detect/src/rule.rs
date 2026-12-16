@@ -34,6 +34,12 @@ pub struct Threshold {
     /// Count distinct values of this field instead of matches (spray, scan, travel).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub distinct: Option<String>,
+    /// With `distinct` naming an address field: fire only when at least one
+    /// of the distinct addresses in the window is public. Addresses that are
+    /// all private (RFC 1918, CGNAT, unique local), loopback or link-local
+    /// never fire (two internal logins are not travel).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub require_public: bool,
 }
 
 /// The rule's condition only fires when the named selection matched `count` times

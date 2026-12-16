@@ -14,11 +14,15 @@
 //!   network analytics' `known_good`.
 //! - [`insight`]: volume counters at ingest and the Noise page's report of
 //!   the noisiest rules, sources, hosts and kinds, with suggested suppressions.
+//! - [`baseline`]: suppressions learned from alert noise that recurs
+//!   steadily, screened by a known-bad guard before they are made and while
+//!   they are in force, revoked when it fails.
 //!
 //! The crate owns tables prefixed `noise_` in `soc.db`. Reading alerts and
 //! incidents it uses secops-case's tables (`case_alerts`, `case_incidents`,
-//! `case_alert_entities`) read only.
+//! `case_alert_entities`, `case_incident_entities`) read only.
 
+pub mod baseline;
 pub mod cond;
 pub mod ingest;
 pub mod insight;
@@ -119,6 +123,7 @@ pub fn init(conn: &Connection) -> Result<()> {
             bytes INTEGER NOT NULL,
             PRIMARY KEY (hour, dim, value));",
     )?;
+    baseline::init(conn)?;
     Ok(())
 }
 
@@ -195,3 +200,5 @@ pub fn approx_bytes(e: &secops_core::Event) -> u64 {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_baseline;

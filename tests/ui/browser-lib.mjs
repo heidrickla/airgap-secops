@@ -81,6 +81,7 @@ export const PAGES = [
   ['noise', '#/noise'],
   ['noise-filters', '#/noise/filters'],
   ['noise-suppressions', '#/noise/suppressions'],
+  ['noise-baseline', '#/noise/baseline'],
   ['noise-known-good', '#/noise/known-good'],
   ['noise-edge', '#/noise/edge'],
   ['noise-changes', '#/noise/changes'],

@@ -584,10 +584,18 @@ impl App {
         let mut queue: VecDeque<Alert> = alerts.into();
         let mut events = Vec::new();
         while let Some(mut alert) = queue.pop_front() {
+            // The learned baseline counts alerts of eligible rules, held back or not.
+            let learn = self.baseline_scope(&alert, batch);
             // Suppressed: kept and searchable, but no risk, incident or playbook.
-            if self.noise_suppress(&alert, now) {
+            if self.noise_suppress(&alert, batch, now) {
+                if let Some((scope, internal)) = &learn {
+                    self.baseline_observe(&alert, scope, *internal, true, now);
+                }
                 continue;
             }
+            let learned = learn.and_then(|(scope, internal)| {
+                self.baseline_observe(&alert, &scope, internal, false, now)
+            });
             match self.rba.record(&alert) {
                 Ok(more) => queue.extend(more),
                 Err(e) => tracing::warn!(error = %e, rule = %alert.rule_id, "risk scoring failed"),
@@ -614,6 +622,9 @@ impl App {
             let incident = outcome.incident.incident.id;
             alert.incident_id = Some(incident);
             self.noise_raised(&alert, incident, now);
+            if let Some(id) = &learned {
+                self.baseline_link(id, incident);
+            }
             tracing::info!(rule = %alert.rule_id, severity = alert.severity.as_str(), %incident, "alert");
             events.push(alert_event(&alert));
             crate::notify::on_alert(self, &alert, &outcome);
@@ -630,6 +641,8 @@ impl App {
 
     /// After indicators change: a new matcher snapshot, and a hunt for the new ones.
     pub fn intel_changed(&self, new: Vec<Ioc>) {
+        // The baseline guard reads every active indicator again at its next check.
+        self.noise.baseline.intel_changed();
         match self.matcher.rebuild(&self.intel, OffsetDateTime::now_utc()) {
             Ok(n) => tracing::debug!(iocs = n, "matcher rebuilt"),
             Err(e) => tracing::error!(error = %e, "matcher rebuild failed"),

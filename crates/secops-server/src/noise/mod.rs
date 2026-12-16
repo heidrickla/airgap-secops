@@ -6,13 +6,16 @@
 //! The seams in `app.rs` are four calls: [`Noise::ingest`] on each batch,
 //! [`App::noise_suppress`] and [`App::noise_throttled`] on each alert,
 //! [`App::noise_raised`] once an alert is in an incident, and
-//! [`App::noise_tick`] every minute (counters, aggregates whose window ended).
+//! [`App::noise_tick`] every minute (counters, aggregates whose window ended,
+//! the learned baseline in [`baseline`]).
 
 pub mod api;
+pub mod baseline;
 
 use crate::app::App;
 use rusqlite::{Connection, OptionalExtension};
 use secops_core::{Alert, Event};
+use secops_filter::baseline::BaselineConfig;
 use secops_filter::insight::Volume;
 use secops_filter::{AlertScreen, IngestFilters, KnownGood, ingest, knowngood, suppress};
 use secops_ndr::analytics::NetAnalytics;
@@ -38,6 +41,8 @@ pub struct NoiseConfig {
     pub dry_run_max_events: u64,
     /// Days of hourly hit and volume counters kept.
     pub keep_days: u32,
+    /// Suppressions learned from steady alert noise (`[noise.baseline]`).
+    pub baseline: BaselineConfig,
 }
 
 impl Default for NoiseConfig {
@@ -49,6 +54,7 @@ impl Default for NoiseConfig {
             suggest_min_false_positives: 3,
             dry_run_max_events: 200_000,
             keep_days: 30,
+            baseline: BaselineConfig::default(),
         }
     }
 }
@@ -60,6 +66,7 @@ pub struct Noise {
     known_good: RwLock<Arc<KnownGood>>,
     pub volume: Volume,
     last_prune: Mutex<Option<OffsetDateTime>>,
+    pub(crate) baseline: baseline::BaselineState,
 }
 
 impl Noise {
@@ -85,8 +92,10 @@ impl Noise {
             known_good: RwLock::new(Arc::new(KnownGood::default())),
             volume: Volume::default(),
             last_prune: Mutex::new(None),
+            baseline: baseline::BaselineState::default(),
         };
         noise.reload(conn, ndr, now)?;
+        noise.baseline.started(now);
         Ok(noise)
     }
 
@@ -104,6 +113,8 @@ impl Noise {
             tracing::warn!(suppression = %id, error = %why, "suppression skipped");
         }
         self.screen.set_throttles(suppress::list_throttles(conn)?);
+        self.baseline
+            .set_overrides(secops_filter::baseline::rule_overrides(conn)?);
         self.reload_known_good(conn, ndr, now)
     }
 
@@ -162,24 +173,46 @@ fn incident_open(conn: &Connection, id: Uuid) -> bool {
 impl App {
     /// The triggering events of an alert, from the store.
     pub(crate) fn alert_events(&self, ids: &[Uuid]) -> Vec<Event> {
+        self.alert_events_in(ids, &[])
+    }
+
+    /// The triggering events of an alert: from `batch` (events of the batch
+    /// being detected on, which the store has not committed yet), else from
+    /// the store.
+    pub(crate) fn alert_events_in(&self, ids: &[Uuid], batch: &[Event]) -> Vec<Event> {
         ids.iter()
-            .filter_map(|id| self.store.get(*id).ok().flatten())
+            .filter_map(|id| {
+                batch
+                    .iter()
+                    .find(|e| e.id == *id)
+                    .cloned()
+                    .or_else(|| self.store.get(*id).ok().flatten())
+            })
             .collect()
     }
 
     /// When a suppression covers the alert, keeps it as suppressed (its own
     /// table and a `kind=alert suppressed=true` event) and returns true: it
-    /// adds no risk and goes to no incident, queue or playbook.
-    pub(crate) fn noise_suppress(&self, alert: &Alert, now: OffsetDateTime) -> bool {
+    /// adds no risk and goes to no incident, queue or playbook. `batch` holds
+    /// the in-flight events the alert may have come from: conditions on
+    /// triggering-event fields read them there, since the store has not
+    /// committed them yet.
+    pub(crate) fn noise_suppress(
+        &self,
+        alert: &Alert,
+        batch: &[Event],
+        now: OffsetDateTime,
+    ) -> bool {
         if !self.noise.cfg.enabled {
             return false;
         }
         let kg = self.noise.known_good();
-        let Some(id) =
-            self.noise
-                .screen
-                .suppressed_by(alert, &|ids| self.alert_events(ids), &kg, now)
-        else {
+        let Some(id) = self.noise.screen.suppressed_by(
+            alert,
+            &|ids| self.alert_events_in(ids, batch),
+            &kg,
+            now,
+        ) else {
             return false;
         };
         let stored = suppress::store_suppressed(&self.db(), alert, &id);
@@ -268,6 +301,7 @@ impl App {
         if !due.is_empty() {
             self.store_and_detect(due, Vec::new());
         }
+        self.baseline_tick(now);
         self.noise_save_counters();
         if let Err(e) = self.noise.reload_known_good(&self.db(), &self.ndr, now) {
             tracing::warn!(error = %format!("{e:#}"), "known-good reload failed");

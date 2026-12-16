@@ -4,6 +4,8 @@ description: >
   One account logged in from two different source addresses within a minute. A person cannot
   be in two places at once, so either credentials are shared or stolen, or a session is being
   relayed. It is a rough stand-in for impossible travel on a network with no geolocation.
+  Travel needs a public address: a user on two internal or loopback addresses (a desktop and
+  a jump host, a local tool and its own SSH session) does not fire.
 severity: high
 risk: 40
 techniques:
@@ -18,6 +20,7 @@ threshold:
   within: 1m
   by: [user]
   distinct: src_ip
+  require_public: true
 tests:
   - events:
       - {kind: sshd, action: login_success, user: bob, src_ip: 203.0.113.9, host: web1}
@@ -32,3 +35,13 @@ tests:
     events:
       - {kind: sshd, action: login_success, user: bob, src_ip: 203.0.113.9, host: web1}
       - {kind: sshd, action: login_success, user: bob, src_ip: 198.51.100.4, host: db1, _after: 120}
+  - name: two internal addresses are not travel
+    fires: 0
+    events:
+      - {kind: sshd, action: login_success, user: bob, src_ip: 10.0.0.5, host: web1}
+      - {kind: sshd, action: login_success, user: bob, src_ip: 192.168.1.20, host: db1}
+      - {kind: sshd, action: login_success, user: bob, src_ip: 127.0.0.1, host: db1}
+  - name: an internal and a public address are
+    events:
+      - {kind: sshd, action: login_success, user: bob, src_ip: 10.0.0.5, host: web1}
+      - {kind: sshd, action: login_success, user: bob, src_ip: 198.51.100.4, host: db1}

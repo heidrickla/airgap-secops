@@ -735,6 +735,8 @@ fn sup(id: &str, rule: &str, conditions: Vec<Condition>) -> Suppression {
         created: T0,
         expires: None,
         enabled: true,
+        origin: suppress::Origin::Manual,
+        evidence: None,
     }
 }
 

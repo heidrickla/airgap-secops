@@ -8,6 +8,7 @@ import { card, statCard, tableHTML, pageTitle, errorBanner, loadingHTML, on, $, 
 import {
   VIEWS, OPS, ACTIONS, LIST_KINDS, formatConditions, actionText, fmtSecs, pct,
   filterDryText, suppressionDryText, edgeFrom, filterBody, suppressionBody, contentKey,
+  scopeText, progressText, modeText, guardText, eligibilityLabel,
 } from '../noise-lib.js';
 
 const tabs = (active) => `<nav class="tabs" aria-label="Noise views">${VIEWS.map(([id, label]) => `<a href="${buildHash(id === 'insight' ? ['noise'] : ['noise', id])}"${id === active ? ' class="on" aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>`;
@@ -204,7 +205,8 @@ async function suppressions(ctx, body) {
           { h: esc(x.rule || x.tag), c: 'm' }, { h: esc(formatConditions(x.conditions)).replace(/\n/g, '<br>'), c: 'm wrap-any' },
           { h: esc(fmtNum(x.suppressed_24h)), c: 'n' }, { h: esc(fmtNum(x.suppressed_7d)), c: 'n' }, esc(x.author),
           { h: x.expires ? esc(fmtTime(x.expires)) : '<span class="faint">never</span>', c: 'm' },
-          work ? `<div class="btns"><button data-stoggle="${esc(x.id)}" data-on="${x.enabled ? 0 : 1}">${x.enabled ? 'Disable' : 'Enable'}</button><button data-sedit="${esc(x.id)}">Edit</button><button class="danger" data-sdel="${esc(x.id)}">Delete</button></div>` : '']),
+          x.origin === 'baseline' ? `<a href="${buildHash(['noise', 'baseline'])}">baseline</a>`
+            : work ? `<div class="btns"><button data-stoggle="${esc(x.id)}" data-on="${x.enabled ? 0 : 1}">${x.enabled ? 'Disable' : 'Enable'}</button><button data-sedit="${esc(x.id)}">Edit</button><button class="danger" data-sdel="${esc(x.id)}">Delete</button></div>` : '']),
       }), { cls: 's12', right: work ? '<button class="primary" data-snew>New suppression</button>' : '' })}
       ${card('Suppressed alerts', tableHTML({
         head: ['Time', 'Severity', 'Alert', 'Rule', 'By'],
@@ -242,6 +244,98 @@ async function suppressions(ctx, body) {
   });
   on(body, 'click', '[data-tdel]', async (e, b) => {
     if (await attempt(() => api.del('/api/noise/throttles/' + encodeURIComponent(b.dataset.tdel)), 'Throttle removed')) reload();
+  });
+}
+
+// ---------- learned baseline ----------
+
+const STATUS_BADGE = { learning: 'unk', proposed: 'warn', refused: 'bad', active: 'ok', revoked: 'bad' };
+const statusBadge = (st) => `<span class="badge ${STATUS_BADGE[st] || 'unk'}">${esc(st)}</span>`;
+const scopeCell = (g) => ({ h: `<b>${esc(g.scope.rule_id)}</b><div class="mono small wrap-any">${esc(scopeText(g.scope))}</div>`, c: 'wrap-any' });
+
+async function baselineView(ctx, body) {
+  const load = async () => {
+    const d = await api.get('/api/noise/baseline');
+    const work = canWork(ctx.me);
+    const admin = isAdmin(ctx.me);
+    const s = d.settings;
+    const n = (k) => fmtNum((d.counts || {})[k] || 0);
+    const banners = [
+      d.enabled ? '' : '<div class="banner stale"><div><b>Noise reduction is off</b><span>[noise] enabled = false in config.toml: baseline entries do not apply.</span></div></div>',
+      d.intel.active ? '' : '<div class="banner stale" id="bl-intel"><div><b>Intel screening is inactive</b><span>The indicator store has no active indicators, so the guard cannot check entities against threat intel. It still checks alerts, incidents, deception, containment and geolocation. Turn on intel feeds to close this gap.</span></div></div>',
+      d.geo.active ? '' : '<div class="banner stale"><div><b>Geolocation screening is inactive</b><span>No geolocation databases are loaded, so public addresses are not checked against denied countries and hosting networks.</span></div></div>',
+    ].join('');
+    const candidateActions = (g) => {
+      const b = [];
+      if (g.status === 'proposed' && admin) b.push(`<button class="primary" data-blapprove="${esc(g.id)}">Approve</button>`);
+      if (g.status === 'proposed' && work) b.push(`<button data-blrevoke="${esc(g.id)}">Decline</button>`);
+      if (g.status === 'refused' && admin) b.push(`<button data-blforget="${esc(g.id)}">Forget</button>`);
+      return b.length ? `<div class="btns">${b.join('')}</div>` : '';
+    };
+    body.innerHTML = `${banners}
+      <div class="grid-auto">
+        ${statCard('Active', esc(n('active')), '', 'entries in force', '')}
+        ${statCard('Proposed', esc(n('proposed')), '', 'wait for an admin', '')}
+        ${statCard('Refused', esc(n('refused')), '', 'stopped by the guard or an escalation', '')}
+        ${statCard('Learning', esc(n('learning')), '', `need ${esc(s.min_hours)} hours on ${esc(s.min_days)} days`, '')}
+      </div>
+      <div class="grid">
+      ${card('How it works', `<p class="small">${esc(modeText(d.mode, d.public_mode))}</p>
+        <p class="faint small">Alerts of eligible rules are grouped by rule and exact entities (network rules also by port). A group seen in ${esc(s.min_hours)} distinct hours on ${esc(s.min_days)} days within ${esc(s.lookback_days)} days, never escalated, becomes a candidate. The guard refuses any entity that matches an active indicator, was in an intel, deception, integrity or containment alert, a decoy touch, a containment record, a true-positive or open high incident, a denied country or hosting network, or a high alert of another rule; it checks active entries every minute and revokes them at once. Entries last ${esc(s.internal_expiry_days)} days (internal) or ${esc(s.public_expiry_days)} days (public) and renew while the pattern is seen.</p>`,
+        { cls: 's12', right: `${d.last_run ? `last run ${when(d.last_run)}` : 'not run since start'}${admin ? ' <button data-blrun>Run now</button>' : ''}` })}
+      ${card('Candidates', tableHTML({
+        head: ['Status', 'Rule and scope', 'Seen', 'Alerts', 'Last seen', 'Why', ''],
+        empty: 'Nothing is learning yet.',
+        rows: d.candidates.map((g) => [statusBadge(g.status), scopeCell(g), { h: esc(progressText(g.evidence, s)), c: 'm' },
+          { h: esc(fmtNum(g.evidence.alerts || g.alerts)), c: 'n' }, { h: when(g.last_seen), c: 'm' },
+          { h: `${esc(g.note)}${g.internal ? '' : ' <span class="badge warn">public</span>'}`, c: 'wrap-any' }, candidateActions(g)]),
+      }), { cls: 's12', right: 'proposed and refused first, then the most advanced learning groups' })}
+      ${card('Active entries', tableHTML({
+        head: ['Rule and scope', 'Evidence', 'Suppressed 24h', '7d', 'Guard', 'Expires', ''],
+        empty: 'No baseline entries are in force.',
+        rows: d.active.map((g) => [scopeCell(g),
+          { h: `${esc(fmtNum(g.evidence.alerts))} alerts in ${esc(g.evidence.hours)} hours on ${esc(g.evidence.days)} days<div class="faint small">since ${esc(fmtTime(g.first_seen))}${g.approved_by ? `, approved by ${esc(g.approved_by)}` : ', made automatically'}</div>`, c: 'wrap-any' },
+          { h: esc(fmtNum(g.suppressed_24h)), c: 'n' }, { h: esc(fmtNum(g.suppressed_7d)), c: 'n' },
+          { h: `${esc(guardText(g.guard))}<div class="faint small">clean ${when(g.last_clean)}</div>`, c: 'wrap-any' },
+          { h: g.expires ? esc(fmtTime(g.expires)) : '<span class="faint">never</span>', c: 'm' },
+          work ? `<button class="danger" data-blrevoke="${esc(g.id)}">Revoke</button>` : '']),
+      }), { cls: 's12', right: `<a href="${searchHref('kind=alert suppressed=true suppression_id=bl-*')}">search what they held</a>` })}
+      ${card('Revoked', tableHTML({
+        head: ['Rule and scope', 'Revoked', 'By', 'Reason', ''],
+        empty: 'Nothing was revoked.',
+        rows: d.revoked.map((g) => [scopeCell(g), { h: when(g.revoked), c: 'm' }, esc(g.revoked_by || ''), { h: esc(g.note), c: 'wrap-any' },
+          admin ? `<button data-blforget="${esc(g.id)}">Forget</button>` : '']),
+      }), { cls: 's12', right: 'not learned again until forgotten' })}
+      ${card('Per-rule eligibility', tableHTML({
+        head: ['Rule', 'Baseline', 'Why', 'Groups', ''],
+        empty: 'No rules.',
+        rows: d.rules.map((r) => [{ h: esc(r.rule_id), c: 'm' }, `<span class="badge ${r.eligible ? 'ok' : 'unk'}">${esc(eligibilityLabel(r))}</span>`, { h: esc(r.reason), c: 'wrap-any' }, { h: esc(fmtNum(r.groups)), c: 'n' },
+          admin && r.source !== 'blocked' && !r.rule_id.endsWith('*') ? `<select data-blrule="${esc(r.rule_id)}" aria-label="Eligibility of ${esc(r.rule_id)}"><option value="default"${r.source === 'default' ? ' selected' : ''}>default</option><option value="in"${r.source === 'override' && r.eligible ? ' selected' : ''}>opt in</option><option value="out"${r.source === 'override' && !r.eligible ? ' selected' : ''}>opt out</option></select>` : '']),
+      }) + (admin ? '<div class="row" style="margin-top:var(--sp-3)"><label class="field grow">Opt a rule in (high and critical alerts count too)<input id="bl-rule" placeholder="sigma-..."></label><button data-blruleadd>Opt in</button></div>' : ''),
+      { cls: 's12', right: 'intel, deception, integrity, containment, patching and crown-jewel rules are never baselined' })}
+      </div>`;
+  };
+  await load();
+  const act = async (fn, msg) => { if (await attempt(fn, msg)) load(); };
+  on(body, 'click', '[data-blrun]', async () => {
+    const r = await attempt(() => api.post('/api/noise/baseline/run', {}));
+    if (r) { toast(`${r.activated.length} made, ${r.proposed.length} proposed, ${r.refused.length} refused, ${r.revoked_ids.length} revoked`); load(); }
+  });
+  on(body, 'click', '[data-blapprove]', (e, b) => act(() => api.post(`/api/noise/baseline/${encodeURIComponent(b.dataset.blapprove)}/approve`, {}), 'Baseline approved'));
+  on(body, 'click', '[data-blrevoke]', async (e, b) => {
+    if (await confirmDialog(`Revoke ${b.dataset.blrevoke}? Its alerts reach the queue again, and it is not learned again until forgotten.`, 'Revoke')) {
+      act(() => api.post(`/api/noise/baseline/${encodeURIComponent(b.dataset.blrevoke)}/revoke`, { reason: '' }), 'Baseline revoked');
+    }
+  });
+  on(body, 'click', '[data-blforget]', (e, b) => act(() => api.del(`/api/noise/baseline/${encodeURIComponent(b.dataset.blforget)}`), 'Forgotten; it may be learned again'));
+  on(body, 'change', '[data-blrule]', (e, sel) => {
+    const eligible = sel.value === 'default' ? null : sel.value === 'in';
+    act(() => api.put(`/api/noise/baseline/rules/${encodeURIComponent(sel.dataset.blrule)}`, { eligible }), 'Eligibility saved');
+  });
+  on(body, 'click', '[data-blruleadd]', () => {
+    const rule = $('#bl-rule', body).value.trim();
+    if (!rule) { toast('Name a rule id', 'bad'); return; }
+    act(() => api.put(`/api/noise/baseline/rules/${encodeURIComponent(rule)}`, { eligible: true }), 'Rule opted in');
   });
 }
 
@@ -328,10 +422,10 @@ async function changes(ctx, body) {
     head: ['Time', 'User', 'Change', 'Target', 'Detail'],
     empty: 'No noise settings were changed yet.',
     rows: rows.map((a) => [{ h: esc(fmtTime(a.time)), c: 'm' }, esc(a.user), esc(a.action), { h: esc(a.target), c: 'm' }, { h: esc(a.detail), c: 'wrap-any' }]),
-  }), { cls: 's12', right: 'filters, suppressions, throttles, known-good and edge filters' })}</div>`;
+  }), { cls: 's12', right: 'filters, suppressions, baseline, throttles, known-good and edge filters' })}</div>`;
 }
 
-const RENDER = { insight, filters, suppressions, 'known-good': knownGood, edge, changes };
+const RENDER = { insight, filters, suppressions, baseline: baselineView, 'known-good': knownGood, edge, changes };
 
 export async function render(ctx) {
   const view = RENDER[ctx.route.parts[0]] ? ctx.route.parts[0] : 'insight';

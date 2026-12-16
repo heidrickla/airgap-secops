@@ -2,9 +2,10 @@
 //!
 //! A suppression is scoped to a rule id (or an ATT&CK tag: a technique id or
 //! tactic on the alert) and narrowed by conditions on the alert's entities
-//! (`host`, `ip`, `user`, `process`, `domain`, `hash`: any entity of that kind),
-//! its own fields (`rule_id`, `title`, `severity`, `summary`, `risk`), or any
-//! field of its triggering events. A matching alert is marked `suppressed`:
+//! (`host`, `ip`, `user`, `process`, `domain`, `hash`: any entity of that kind;
+//! `entities`: the whole set as one sorted `kind:value,...` text), its own
+//! fields (`rule_id`, `title`, `severity`, `summary`, `risk`), or any field of
+//! its triggering events. A matching alert is marked `suppressed`:
 //! it is stored and searchable (`kind=alert suppressed=true`), but it adds no
 //! risk, stays out of the alert queue and is not grouped into incidents.
 //!
@@ -32,6 +33,22 @@ fn yes() -> bool {
     true
 }
 
+/// Who made a suppression: a person on the API, or the learned baseline
+/// ([`crate::baseline`]), which keeps and revokes its own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    #[default]
+    Manual,
+    Baseline,
+}
+
+impl Origin {
+    pub fn is_manual(&self) -> bool {
+        *self == Origin::Manual
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Suppression {
     pub id: String,
@@ -51,6 +68,12 @@ pub struct Suppression {
     pub expires: Option<OffsetDateTime>,
     #[serde(default = "yes")]
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Origin::is_manual")]
+    pub origin: Origin,
+    /// For a baseline entry: what it was learned from (counts, first and
+    /// last seen, days seen, the guard's result).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<Value>,
 }
 
 /// A suppression as the API takes it.
@@ -96,6 +119,8 @@ impl SuppressionInput {
             created: existing.map_or(now, |e| e.created),
             expires: self.expires,
             enabled: self.enabled.unwrap_or(existing.is_none_or(|e| e.enabled)),
+            origin: Origin::Manual,
+            evidence: None,
         }
     }
 }
@@ -147,7 +172,7 @@ impl Suppression {
         self.compile().map(|_| ())
     }
 
-    fn in_scope(&self, a: &Alert) -> bool {
+    pub(crate) fn in_scope(&self, a: &Alert) -> bool {
         let rule_ok = self.rule.is_empty()
             || match self.rule.strip_suffix('*') {
                 Some(p) => a.rule_id.starts_with(p),
@@ -169,8 +194,18 @@ fn alert_field(f: &str) -> bool {
     ENTITY_FIELDS.contains(&f)
         || matches!(
             f,
-            "rule_id" | "title" | "severity" | "summary" | "risk" | "message"
+            "entities" | "rule_id" | "title" | "severity" | "summary" | "risk" | "message"
         )
+}
+
+/// An alert's entities as one text: `kind:value` sorted, deduplicated and
+/// joined by commas. A condition `entities eq ...` scopes a suppression to
+/// exactly that set.
+pub fn entity_set(a: &Alert) -> String {
+    let mut ents: Vec<String> = a.entities.iter().map(ToString::to_string).collect();
+    ents.sort();
+    ents.dedup();
+    ents.join(",")
 }
 
 /// An alert's values for one field: entities of a kind, its own fields, or
@@ -185,6 +220,7 @@ fn alert_values(a: &Alert, field: &str, events: &[Event]) -> Vec<String> {
             .collect();
     }
     match field {
+        "entities" => vec![entity_set(a)],
         "rule_id" => vec![a.rule_id.clone()],
         "title" => vec![a.title.clone()],
         "severity" => vec![a.severity.as_str().to_owned()],
@@ -289,10 +325,7 @@ impl AlertScreen {
 
 /// The key throttling counts under: the rule and the alert's entities.
 pub fn throttle_key(a: &Alert) -> (String, String) {
-    let mut ents: Vec<String> = a.entities.iter().map(ToString::to_string).collect();
-    ents.sort();
-    ents.dedup();
-    let ents = ents.join(",");
+    let ents = entity_set(a);
     (format!("{}|{ents}", a.rule_id), ents)
 }
 

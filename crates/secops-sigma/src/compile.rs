@@ -516,6 +516,7 @@ fn lower_detection(
                 within,
                 by,
                 distinct,
+                require_public: false,
             });
         }
     }
@@ -767,6 +768,7 @@ fn compile_correlation(
         within: within.expect("checked above"),
         by,
         distinct,
+        require_public: false,
     });
     finish(r, tuning, lowered, ctx)
 }
