@@ -58,7 +58,8 @@ fn urlhaus(body: &str, source: &str) -> ParseOut {
             continue;
         };
         // id, dateadded, url, url_status, last_online, threat, tags, urlhaus_link, reporter
-        let Some(url) = r.get(2).filter(|u| !u.is_empty()) else {
+        // (the header line is a comment in the dump; a bare header row is skipped as well)
+        let Some(url) = r.get(2).filter(|u| !u.is_empty() && r.get(0) != Some("id")) else {
             out.skipped += 1;
             continue;
         };
@@ -347,6 +348,15 @@ mod tests {
 \"3001\",\"2026-12-01 10:11:05\",\"http://198.51.100.7:5555/i\",\"online\",\"2026-12-01 10:11:05\",\"malware_download\",\"32-bit,elf,Mozi\",\"https://urlhaus.abuse.ch/url/3001/\",\"tester\"\n\
 \"3002\",\"2026-12-01 10:12:00\",\"https://bad.example/x.exe\",\"offline\",\"\",\"malware_download\",\"None\",\"https://urlhaus.abuse.ch/url/3002/\",\"tester\"\n\
 \"3003\",\"2026-12-01 10:13:00\",\"\",\"offline\",\"\",\"\",\"\",\"\",\"\"\n";
+
+    const URLHAUS_BARE_HEADER: &str = "id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter\n\
+\"3004\",\"2026-12-02 10:11:05\",\"http://198.51.100.8/a\",\"online\",\"\",\"malware_download\",\"elf\",\"https://urlhaus.abuse.ch/url/3004/\",\"tester\"\n";
+
+    #[test]
+    fn urlhaus_export_with_a_bare_header_row() {
+        let u = parse("urlhaus-csv", URLHAUS_BARE_HEADER, "urlhaus").unwrap();
+        assert_eq!((u.values.len(), u.skipped), (1, 1));
+    }
 
     const THREATFOX: &str = r#"{"1001": [{"ioc_value": "203.0.113.9:443", "ioc_type": "ip:port", "threat_type": "botnet_cc",
         "malware": "win.cobalt_strike", "malware_printable": "Cobalt Strike", "first_seen_utc": "2026-12-01 09:00:00",

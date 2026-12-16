@@ -77,19 +77,29 @@ struct Shipped {
     max_bytes: u64,
 }
 
+/// URLs a shipped feed used to have that no longer answer: (feed name, retired URL). A stored
+/// shipped feed still on one of them follows the shipped URL and auth at the next start.
+const RETIRED: &[(&str, &str)] = &[
+    ("urlhaus", "https://urlhaus.abuse.ch/downloads/csv_recent/"),
+    (
+        "threatfox",
+        "https://threatfox.abuse.ch/export/json/recent/",
+    ),
+];
+
 /// OpenPhish is deliberately absent: its terms forbid use for an organisation's security
 /// operations without written consent.
 const SHIPPED: &[Shipped] = &[
     Shipped {
         name: "urlhaus",
         title: "abuse.ch URLhaus (recent URLs)",
-        url: "https://urlhaus.abuse.ch/downloads/csv_recent/",
+        url: "https://urlhaus-api.abuse.ch/v2/files/exports/{key}/recent.csv",
         parser: "urlhaus-csv",
         schedule: 3600,
         min_interval: 300,
         reliability: "B",
         licence: ABUSE_CH,
-        auth: "header:Auth-Key",
+        auth: "path",
         tags: &["malware-distribution"],
         severity: "high",
         max_bytes: 64 * MIB,
@@ -97,13 +107,13 @@ const SHIPPED: &[Shipped] = &[
     Shipped {
         name: "threatfox",
         title: "abuse.ch ThreatFox (recent IOCs)",
-        url: "https://threatfox.abuse.ch/export/json/recent/",
+        url: "https://threatfox-api.abuse.ch/v2/files/exports/{key}/recent.json",
         parser: "threatfox-json",
         schedule: 3600,
         min_interval: 300,
         reliability: "B",
         licence: ABUSE_CH,
-        auth: "header:Auth-Key",
+        auth: "path",
         tags: &[],
         severity: "high",
         max_bytes: 64 * MIB,
@@ -301,6 +311,17 @@ pub(crate) fn seed(conn: &Connection) -> rusqlite::Result<()> {
             ],
         )?;
     }
+    // A feed moved to a new URL: change its URL and auth only. Enabled, key file and schedule stay,
+    // and the old document's validators no longer apply.
+    for (name, old) in RETIRED {
+        if let Some(f) = SHIPPED.iter().find(|f| f.name == *name) {
+            conn.execute(
+                "UPDATE intel_feeds SET url = ?2, auth = ?3, etag = NULL, last_modified = NULL, cursor = NULL
+                 WHERE name = ?1 AND builtin = 1 AND url = ?4",
+                params![f.name, f.url, f.auth, old],
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -314,14 +335,46 @@ pub struct Counts {
     pub vulns: usize,
 }
 
-/// How a feed authenticates: the key file's contents go in a header, as a bearer token, or
-/// as `user:password` for HTTP Basic.
+/// How a feed authenticates: the key file's contents go in a header, as a bearer token, as
+/// `user:password` for HTTP Basic, or into the URL path where it has `{key}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Auth {
     None,
     Header(String),
     Bearer,
     Basic,
+    /// The key replaces `{key}` in the URL path (abuse.ch exports).
+    Path,
+}
+
+/// The placeholder a path-keyed feed URL carries; the stored and returned URL never holds a key.
+pub const KEY_PLACEHOLDER: &str = "{key}";
+
+/// Percent-encodes a key for one path segment: everything but unreserved characters.
+pub fn encode_path_segment(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    for b in key.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The URL to request: `{key}` replaced by the encoded key.
+pub fn substitute_key(url: &str, key: &str) -> String {
+    url.replace(KEY_PLACEHOLDER, &encode_path_segment(key))
+}
+
+/// Removes the key, raw and encoded, from text that may have been built from the real URL.
+pub fn scrub_key(text: &str, key: &str) -> String {
+    if key.is_empty() {
+        return text.to_owned();
+    }
+    text.replace(&encode_path_segment(key), "[key]")
+        .replace(key, "[key]")
 }
 
 impl Auth {
@@ -331,6 +384,7 @@ impl Auth {
             "" | "none" => Auth::None,
             "bearer" => Auth::Bearer,
             "basic" => Auth::Basic,
+            "path" => Auth::Path,
             _ => {
                 let name = s.strip_prefix("header:")?.trim();
                 let ok = !name.is_empty()
@@ -502,8 +556,28 @@ fn validate(f: &Feed) -> Result<()> {
             f.min_interval_secs
         )));
     }
-    if Auth::parse(&f.auth).is_none() {
-        return Err(bad("auth is none, header:<Name>, bearer or basic"));
+    let Some(auth) = Auth::parse(&f.auth) else {
+        return Err(bad("auth is none, header:<Name>, bearer, basic or path"));
+    };
+    let placeholders = f.url.matches(KEY_PLACEHOLDER).count();
+    if auth == Auth::Path {
+        // The key goes in the path, not the host: the placeholder follows the first path slash.
+        let after_scheme = f.url.split_once("://").map_or("", |(_, r)| r);
+        let in_path = after_scheme
+            .split_once('/')
+            .is_some_and(|(_, path)| path.contains(KEY_PLACEHOLDER))
+            && !after_scheme
+                .split('/')
+                .next()
+                .unwrap_or("")
+                .contains(KEY_PLACEHOLDER);
+        if placeholders != 1 || !in_path {
+            return Err(bad(
+                "auth path needs the URL to carry {key} exactly once, in its path",
+            ));
+        }
+    } else if placeholders > 0 {
+        return Err(bad("{key} in a URL needs auth path"));
     }
     if let Some(p) = &f.api_key_file
         && !std::path::Path::new(p).is_absolute()
@@ -946,5 +1020,90 @@ mod tests {
             Auth::parse("header:Auth-Key"),
             Some(Auth::Header("Auth-Key".into()))
         );
+    }
+
+    #[test]
+    fn path_auth_rules_substitution_and_encoding() {
+        assert_eq!(Auth::parse("path"), Some(Auth::Path));
+        assert_eq!(encode_path_segment("aB3-._~"), "aB3-._~");
+        assert_eq!(encode_path_segment("a/b c?#%"), "a%2Fb%20c%3F%23%25");
+        assert_eq!(
+            substitute_key("https://h.example/v2/{key}/recent.csv", "k/1"),
+            "https://h.example/v2/k%2F1/recent.csv"
+        );
+        assert_eq!(
+            scrub_key("failed https://h/k%2F1/x and k/1", "k/1"),
+            "failed https://h/[key]/x and [key]"
+        );
+        let s = IocStore::in_memory().unwrap();
+        let mk = |url: &str, auth: &str| FeedSpec {
+            name: Some("p".into()),
+            url: Some(url.into()),
+            auth: Some(auth.into()),
+            ..Default::default()
+        };
+        assert!(
+            s.create_subscription(&mk("https://h.example/{key}/x.csv", "none"))
+                .is_err()
+        );
+        assert!(
+            s.create_subscription(&mk("https://h.example/{key}/x.csv", "header:Auth-Key"))
+                .is_err()
+        );
+        assert!(
+            s.create_subscription(&mk("https://h.example/x.csv", "path"))
+                .is_err()
+        );
+        assert!(
+            s.create_subscription(&mk("https://{key}.example/x.csv", "path"))
+                .is_err()
+        );
+        assert!(
+            s.create_subscription(&mk("https://h.example/{key}/{key}", "path"))
+                .is_err()
+        );
+        let f = s
+            .create_subscription(&mk("https://h.example/{key}/x.csv", "path"))
+            .unwrap();
+        assert_eq!(f.url, "https://h.example/{key}/x.csv");
+    }
+
+    #[test]
+    fn shipped_abusech_feeds_use_path_keys_and_retired_urls_migrate() {
+        let s = IocStore::in_memory().unwrap();
+        for n in ["urlhaus", "threatfox"] {
+            let f = s.subscription(n).unwrap().unwrap();
+            assert_eq!(f.auth, "path");
+            assert!(f.url.contains("{key}") && f.url.contains("/v2/files/exports/"));
+        }
+        // An old database: retired URL and header auth, with the operator's settings.
+        {
+            let c = s.conn();
+            c.execute(
+                "UPDATE intel_feeds SET url = ?1, auth = 'header:Auth-Key', enabled = 1,
+                   api_key_file = '/etc/k', schedule_secs = 7200, etag = 'e' WHERE name = 'urlhaus'",
+                params!["https://urlhaus.abuse.ch/downloads/csv_recent/"],
+            )
+            .unwrap();
+            c.execute(
+                "UPDATE intel_feeds SET url = 'https://mirror.example/tf/' WHERE name = 'threatfox'",
+                [],
+            )
+            .unwrap();
+            seed(&c).unwrap();
+        }
+        let u = s.subscription("urlhaus").unwrap().unwrap();
+        assert_eq!(u.auth, "path");
+        assert!(
+            u.url
+                .starts_with("https://urlhaus-api.abuse.ch/v2/files/exports/{key}/")
+        );
+        assert!(
+            u.enabled && u.api_key_file.as_deref() == Some("/etc/k") && u.schedule_secs == 7200
+        );
+        assert_eq!(u.etag, None);
+        // A URL the operator chose is left alone.
+        let t = s.subscription("threatfox").unwrap().unwrap();
+        assert_eq!(t.url, "https://mirror.example/tf/");
     }
 }

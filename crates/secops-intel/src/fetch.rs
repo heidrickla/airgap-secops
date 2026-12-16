@@ -10,7 +10,7 @@ use crate::import::{ImportReport, import_csv, import_stix_objects, stix_objects}
 use crate::model::IocType;
 use crate::parsers::{Defaults, parse, store_parsed};
 use crate::store::IocStore;
-use crate::subscriptions::{Auth, Counts, Feed};
+use crate::subscriptions::{Auth, Counts, Feed, scrub_key, substitute_key};
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use reqwest::header::{
     ACCEPT, CONTENT_LENGTH, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED,
@@ -75,6 +75,11 @@ struct Request<'a> {
 
 impl Request<'_> {
     fn get(&self, url: &str) -> RequestBuilder {
+        // Only a path-keyed feed's URL carries the key, and only from here on.
+        let url = match (&self.auth, &self.key) {
+            (Auth::Path, Some(k)) => substitute_key(url, k),
+            _ => url.to_owned(),
+        };
         let r = self.client.get(url);
         match (&self.auth, &self.key) {
             (Auth::Header(name), Some(k)) => r.header(name.as_str(), k.as_str()),
@@ -111,7 +116,10 @@ impl Request<'_> {
         (&mut resp)
             .take(max + 1)
             .read_to_end(&mut body)
-            .map_err(|e| IntelError::Invalid(format!("reading the body failed: {e}")))?;
+            .map_err(|e| {
+                // reqwest's own text can name the full URL, which may hold the key.
+                IntelError::Invalid(format!("reading the body failed ({})", e.kind()))
+            })?;
         if body.len() as u64 > max {
             return Err(too_big(max));
         }
@@ -293,11 +301,16 @@ impl IocStore {
             key,
             feed,
         };
-        match feed.parser.as_str() {
+        let run = match feed.parser.as_str() {
             "misp-feed" => self.run_misp(&req, opts, now),
             "taxii" => self.run_taxii(&req, opts, now),
             _ => self.run_document(&req, now),
-        }
+        };
+        // Whatever an error says, a path key never leaves here.
+        run.map_err(|e| match (&req.auth, &req.key) {
+            (Auth::Path, Some(k)) => IntelError::Invalid(scrub_key(&e.to_string(), k)),
+            _ => e,
+        })
     }
 
     fn run_document(&self, req: &Request<'_>, now: OffsetDateTime) -> Result<Run> {
@@ -779,5 +792,70 @@ mod tests {
                 .contains("added_after=2026-12-01T00%3A00%3A02Z"),
             "{log:?}"
         );
+    }
+
+    #[test]
+    fn path_key_reaches_the_server_and_never_a_result() {
+        let secret = "fake/key 42";
+        let dir = tempfile::tempdir().unwrap();
+        let kf = dir.path().join("key");
+        std::fs::write(&kf, format!("{secret}\n")).unwrap();
+        let srv = serve(|r| match r.path.as_str() {
+            "/v2/files/exports/fake%2Fkey%2042/ok.txt" => Resp::ok("203.0.113.5\n"),
+            "/v2/files/exports/fake%2Fkey%2042/gone.txt" => Resp::status(410),
+            _ => Resp::status(404),
+        });
+        let s = IocStore::in_memory().unwrap();
+        let opts = FetchOptions::default();
+        let mut outputs = Vec::new();
+        for (name, file) in [
+            ("okp", "ok.txt"),
+            ("gonep", "gone.txt"),
+            ("nopath", "x.txt"),
+        ] {
+            s.create_subscription(&FeedSpec {
+                name: Some(name.into()),
+                url: Some(format!("{}/v2/files/exports/{{key}}/{file}", srv.base)),
+                auth: Some("path".into()),
+                api_key_file: Some(kf.to_string_lossy().into_owned()),
+                enabled: Some(true),
+                ..Default::default()
+            })
+            .unwrap();
+            let r = s.run_feed(name, &opts, now()).unwrap();
+            outputs.push(format!("{r:?}"));
+            let f = s.subscription(name).unwrap().unwrap();
+            assert!(f.url.contains("{key}"), "the view shows the placeholder");
+            outputs.push(serde_json::to_string(&f).unwrap());
+            outputs.push(format!("{f:?}"));
+        }
+        assert_eq!(
+            s.subscription("okp")
+                .unwrap()
+                .unwrap()
+                .last_status
+                .as_deref(),
+            Some("ok")
+        );
+        let gone = s.subscription("gonep").unwrap().unwrap();
+        assert!(gone.last_error.unwrap().contains("410"));
+        // No stored or returned text holds the key, raw or encoded.
+        for o in &outputs {
+            for needle in [secret, "fake%2Fkey%2042", "key 42"] {
+                assert!(!o.contains(needle), "key leaked: {o}");
+            }
+        }
+        // Transport faults (nothing listens) name the host only.
+        s.create_subscription(&FeedSpec {
+            name: Some("down".into()),
+            url: Some("http://127.0.0.1:1/{key}/x".into()),
+            auth: Some("path".into()),
+            api_key_file: Some(kf.to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+        let r = s.run_feed("down", &opts, now()).unwrap();
+        let e = r.error.unwrap();
+        assert!(!e.contains("fake") && !e.contains("42"), "{e}");
     }
 }
