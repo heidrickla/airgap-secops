@@ -13,20 +13,20 @@ One server binary (`airgap-secops`) takes logs over syslog, GELF, HTTP or a Gray
 - Incidents and playbooks: alerts grouped by shared entities, SLA due dates, a story graph and timeline, and YAML playbooks with approval steps.
 - Endpoints: process, network, file and login telemetry, process storylines, ransomware, canary and YARA detection, response actions (isolate, kill, quarantine, collect a file, triage, live response) and fleet hunting with an osquery-like language.
 - Network: flows, DNS, HTTP, TLS and SSH metadata from the sensor, NetFlow, IPFIX, Zeek and Suricata records, assets, beacons and a traffic map.
-- Threat intelligence: scored indicators, feeds, a knowledge graph of actors and malware, retrohunts, a TAXII 2.1 server and a MISP export.
+- Threat intelligence: scored indicators, 14 built-in feed subscriptions, off until enabled (abuse.ch URLhaus, ThreatFox, Feodo Tracker and SSLBL; Spamhaus DROP v4 and v6; CISA KEV; Tor exits; Emerging Threats compromised IPs; blocklist.de; CIRCL OSINT; MITRE ATT&CK; Arch and Debian security advisories). abuse.ch feeds need a free Auth-Key from a key file, sent in a header or in the URL path at `{key}`, and never logged, shown or put in an error. Also a knowledge graph of actors and malware, retrohunts, a TAXII 2.1 server and a MISP export.
 - Deception: decoy listeners on agents and honeytokens, each touch a high-severity alert.
 - Integrity: hash-chained audit log, alerts and sealed event days, with signed checkpoints.
-- Operations: noise filters, email alerting, IP geolocation, containment at a UniFi gateway, a local AI analyst (OpenAI-compatible server), detection validation and signed, staged patching.
+- Operations: noise filters and suppressions, plus a learned baseline of steadily recurring low-risk alert patterns (never an address that intel, deception, containment or an open incident marks as bad; public addresses wait for approval), email alerting, IP geolocation, containment at a UniFi gateway, a local AI analyst (OpenAI-compatible server), detection validation and signed, staged patching.
 
 [docs/FEATURES.md](docs/FEATURES.md) describes each area.
 
 ## Requirements
 
 - Rust 1.100.1 (edition 2024) to build; `rust-toolchain.toml` pins it.
-- A C compiler. SQLite, zstd and ring are compiled from source, so no system libraries are needed.
+- A C compiler. SQLite, zstd and ring build from source; no system libraries are needed.
 - Linux on x86_64 to run the server. The deploy scripts assume Arch Linux with UEFI.
-- Graylog is optional. Without a `[graylog]` section the server reads only its own syslog, GELF and HTTP listeners.
-- Node 24 and a Chrome or Chromium to run the UI tests; the UI itself has no build step.
+- Graylog is optional; without `[graylog]` the server reads only its own syslog, GELF and HTTP listeners.
+- Node 24 and Chrome or Chromium for the UI tests; the UI has no build step.
 
 ## Install
 
@@ -36,15 +36,15 @@ sudo deploy/secops/install.sh target/release/airgap-secops ui deploy/secops/conf
 sudo -u airgap-secops airgap-secops --config /etc/airgap-secops/config.toml user add admin admin --password-file ./admin.pass
 ```
 
-The script creates the `airgap-secops` user, `/srv/airgap-secops` and `/etc/airgap-secops`, copies the UI, `rules/` and `playbooks/`, makes the integrity signing key and starts the sandboxed systemd unit. Edit `deploy/secops/config.toml` first: set `web.cert` and `web.key` to your certificate, or remove both lines for a self-signed pair, and remove the `[graylog]` section if you have no Graylog server.
+The script creates the `airgap-secops` user, `/srv/airgap-secops` and `/etc/airgap-secops`, copies the UI, `rules/` and `playbooks/`, makes the integrity signing key and starts the sandboxed systemd unit. Edit `deploy/secops/config.toml` first: set `web.cert` and `web.key`, or remove both for a self-signed pair, and remove `[graylog]` if you have no Graylog server.
 
 Agents, sensors, Graylog, hardened Arch images and patching are in [deploy/README.md](deploy/README.md).
 
-To look at the UI without installing anything, run `node tests/ui/mock-server.mjs` and open http://127.0.0.1:8099. Sign in as admin, analyst or viewer with the password `mock`.
+To look at the UI without installing, run `node tests/ui/mock-server.mjs` and open http://127.0.0.1:8099 (admin, analyst or viewer, password `mock`).
 
 ## Example
 
-A minimal configuration that runs unprivileged from a checkout, with the data in `./data` and a self-signed certificate. Create the first user with `airgap-secops --config <file> user add`, then start the server with `airgap-secops --config <file>`:
+A minimal unprivileged configuration from a checkout, with data in `./data` and a self-signed certificate. Create the first user with `airgap-secops --config <file> user add`, then start the server with `airgap-secops --config <file>`:
 
 ```toml
 data_dir = "data"
@@ -65,9 +65,9 @@ rules_dir = "rules"
 playbooks_dir = "playbooks"
 ```
 
-Every other key has a default. The server rejects unknown keys at start.
+Every other key has a default; unknown keys are rejected at start.
 
-A detection rule is a YAML file in `rules/`. This excerpt of `rules/ssh-brute-force.yml` raises a high-severity alert when one address fails SSH login ten times in five minutes. The `tests` of every rule run in `cargo test`:
+A detection rule is a YAML file in `rules/`. This excerpt of `rules/ssh-brute-force.yml` alerts when one address fails SSH login ten times in five minutes; every rule's `tests` run in `cargo test`:
 
 ```yaml
 id: ssh-brute-force
@@ -92,7 +92,7 @@ tests:
       - {kind: sshd, action: login_failure, user: bob, src_ip: 203.0.113.9, host: web1, _repeat: 10}
 ```
 
-A query on the Search page that finds the noisiest sources:
+A Search page query for the noisiest sources:
 
 ```
 sshd action=login_failure earliest=-24h | stats count, dc(user) as users by src_ip | where count > 20 | sort -count | head 10
