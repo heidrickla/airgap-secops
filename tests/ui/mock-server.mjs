@@ -1850,7 +1850,7 @@ function noiseState(now) {
     held: 3,
     suppressions: [
       { id: 'bl-5d1c0e2a9b7f4410', name: 'Baseline: ndr-ssh-nonstandard-port host:sensor-1 ip:10.20.0.10 ip:10.20.0.30 port 2222/tcp', rule: 'ndr-ssh-nonstandard-port', conditions: [{ field: 'entities', op: 'eq', value: 'host:sensor-1,ip:10.20.0.10,ip:10.20.0.30' }, { field: 'destination.port', op: 'eq', value: '2222' }, { field: 'network.transport', op: 'eq', value: 'tcp' }], reason: 'Learned baseline: seen in 71 hours on 3 days, 1291 alerts, no escalation; the guard passed', author: 'baseline', created: t(20), expires: t(-24 * 89), enabled: true, origin: 'baseline', suppressed_24h: 287, suppressed_7d: 1004 },
-      { id: 'forge-ssh', name: 'HA to forge over SSH', rule: 'ndr-ssh-nonstandard-port', conditions: [{ field: 'ip', op: 'eq', value: '10.0.20.10' }], reason: 'Expected git over SSH.', author: 'admin', created: t(30), enabled: true, suppressed_24h: 11, suppressed_7d: 63 },
+      { id: 'git-ssh', name: 'Build server git over SSH', rule: 'ndr-ssh-nonstandard-port', conditions: [{ field: 'ip', op: 'eq', value: '10.0.20.10' }], reason: 'Expected git over SSH.', author: 'admin', created: t(30), enabled: true, suppressed_24h: 11, suppressed_7d: 63 },
     ],
     suppressed: [
       { id: uuid(9101), time: t(1), rule_id: 'ndr-ssh-nonstandard-port', title: 'SSH on a non-standard port', severity: 'low', risk: 10, techniques: [], entities: [{ kind: 'ip', value: '10.0.20.10' }], event_ids: [], summary: 'SSH on port 2222', suppressed: true, status: 'suppressed', suppression_id: 'forge-ssh' },
@@ -1858,7 +1858,7 @@ function noiseState(now) {
     throttles: [{ rule_id: 'ndr-beacon', window_secs: 3600, reason: 'One beacon alert per pair and hour', author: 'admin', created: t(48) }],
     windows: [{ rule_id: 'ndr-beacon', entities: 'ip:10.0.0.5,ip:203.0.113.7', alert_id: uuid(1), incident_id: uuid(101), first: t(0.8), last: t(0.1), count: 7, window_end: t(-0.2) }],
     known: [
-      { id: 1, kind: 'service', value: '10.0.20.10>10.0.10.219:2222/tcp', note: 'Home Assistant pushes to the forge', author: 'admin', created: t(30), expires: null },
+      { id: 1, kind: 'service', value: '10.0.20.10>10.0.10.50:2222/tcp', note: 'The build server fetches from the git server', author: 'admin', created: t(30), expires: null },
       { id: 2, kind: 'ip', value: '10.0.10.0/24', note: 'Lab services', author: 'admin', created: t(30), expires: null },
     ],
     edge: { skip_kinds: ['ndr.arp'], ignore_hosts: [], ignore_nets: [], ignore_ports: [5353], capture_filter: 'not (udp port 5353 or arp)' },
