@@ -8,7 +8,7 @@ use crate::store::{IocStore, from_ts, ts};
 use ipnet::IpNet;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Arc, PoisonError};
 use time::OffsetDateTime;
@@ -399,7 +399,10 @@ impl IocStore {
     }
 
     /// Imports a MISP warninglist; a list of the same name is replaced (a built-in one keeps
-    /// its built-in mark). Returns the stored list.
+    /// its built-in mark). Returns the stored list. A list can hold a million entries, so the
+    /// replace runs in chunked transactions: the values the list gained are added, then the
+    /// ones it dropped are deleted. Between chunks a reader sees the old and new values
+    /// together, never a list half empty.
     pub fn import_warninglist(&self, json: &str, now: OffsetDateTime) -> Result<Warninglist> {
         let w: MispWarninglist = serde_json::from_str(json)
             .map_err(|e| IntelError::Invalid(format!("not a MISP warninglist: {e}")))?;
@@ -417,7 +420,7 @@ impl IocStore {
         {
             return Err(IntelError::Invalid(format!("bad regex in the list: {bad}")));
         }
-        let id = self.in_batch(|| {
+        let id = self.in_chunks(|chunk| {
             let conn = self.conn();
             conn.execute(
                 "INSERT INTO intel_warninglists (name, description, type, version, enabled, builtin, updated)
@@ -431,15 +434,34 @@ impl IocStore {
                 params![w.name.trim()],
                 |r| r.get(0),
             )?;
-            conn.execute(
-                "DELETE FROM intel_warninglist_entries WHERE list_id = ?1",
-                params![id],
-            )?;
-            let mut stmt = conn.prepare(
-                "INSERT OR IGNORE INTO intel_warninglist_entries (list_id, value) VALUES (?1, ?2)",
-            )?;
-            for v in w.list.iter().map(|v| v.trim()).filter(|v| !v.is_empty()) {
-                stmt.execute(params![id, v])?;
+            let held: HashSet<String> = {
+                let mut stmt =
+                    conn.prepare("SELECT value FROM intel_warninglist_entries WHERE list_id = ?1")?;
+                let rows = stmt.query_map(params![id], |r| r.get(0))?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            drop(conn);
+            let listed: HashSet<&str> = w
+                .list
+                .iter()
+                .map(|v| v.trim())
+                .filter(|v| !v.is_empty())
+                .collect();
+            for v in listed.iter().filter(|v| !held.contains(**v)) {
+                self.conn()
+                    .prepare_cached(
+                        "INSERT OR IGNORE INTO intel_warninglist_entries (list_id, value)
+                         VALUES (?1, ?2)",
+                    )?
+                    .execute(params![id, v])?;
+                chunk.step()?;
+            }
+            for v in held.iter().filter(|v| !listed.contains(v.as_str())) {
+                self.conn().execute(
+                    "DELETE FROM intel_warninglist_entries WHERE list_id = ?1 AND value = ?2",
+                    params![id, v],
+                )?;
+                chunk.step()?;
             }
             Ok(id)
         })?;
@@ -633,5 +655,28 @@ mod tests {
         }
         let (_, values) = s.warninglist(builtin).unwrap().unwrap();
         assert!(!values.is_empty());
+    }
+
+    #[test]
+    fn a_large_list_replaces_across_chunks_by_difference() {
+        let s = IocStore::in_memory()
+            .unwrap()
+            .with_chunk_limits(crate::ChunkLimits {
+                rows: 7,
+                hold: std::time::Duration::from_secs(3600),
+                pause: std::time::Duration::ZERO,
+            });
+        let list = |r: std::ops::Range<usize>| {
+            let values: Vec<String> = r.map(|i| format!("h{i}.example")).collect();
+            serde_json::json!({"name": "Big", "type": "hostname", "list": values}).to_string()
+        };
+        let w = s.import_warninglist(&list(0..50), now()).unwrap();
+        assert_eq!(w.entries, 50);
+        let w = s.import_warninglist(&list(30..90), now()).unwrap();
+        assert_eq!(w.entries, 60, "20 dropped, 40 added, 20 kept");
+        let (_, values) = s.warninglist(w.id).unwrap().unwrap();
+        assert!(values.contains(&"h30.example".to_owned()));
+        assert!(values.contains(&"h89.example".to_owned()));
+        assert!(!values.contains(&"h29.example".to_owned()));
     }
 }

@@ -396,13 +396,15 @@ impl IocStore {
         if n == 0 {
             return Ok(0);
         }
-        self.in_batch(|| {
-            let conn = self.conn();
-            let mut stmt = conn.prepare(
-                "UPDATE intel_iocs SET score = ?1, evidence = ?2, scored = ?3 WHERE id = ?4",
-            )?;
+        // Every indicator on an `All` pass: chunked, so other writers are not held off.
+        self.in_chunks(|chunk| {
             for (id, score, evidence) in &results {
-                stmt.execute(params![score, evidence, ts(now), id])?;
+                self.conn()
+                    .prepare_cached(
+                        "UPDATE intel_iocs SET score = ?1, evidence = ?2, scored = ?3 WHERE id = ?4",
+                    )?
+                    .execute(params![score, evidence, ts(now), id])?;
+                chunk.step()?;
             }
             Ok(())
         })?;

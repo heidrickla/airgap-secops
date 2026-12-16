@@ -266,9 +266,10 @@ pub(crate) struct Defaults<'a> {
     pub ttl_factor: fn(IocType) -> i32,
 }
 
-/// Stores parsed values in one batch: feed tags added, an expiry `ttl` after this run unless
-/// the indicator was already held without one, and each named malware family linked as a
-/// graph object (reusing an ATT&CK or MISP object of that name).
+/// Stores parsed values in chunked transactions ([`IocStore::in_chunks`]): feed tags added,
+/// an expiry `ttl` after this run unless the indicator was already held without one, and each
+/// named malware family linked as a graph object (reusing an ATT&CK or MISP object of that
+/// name).
 pub(crate) fn store_parsed(
     store: &IocStore,
     out: ParseOut,
@@ -276,7 +277,7 @@ pub(crate) fn store_parsed(
     source: &str,
     now: OffsetDateTime,
 ) -> Result<ImportReport> {
-    store.in_batch(|| {
+    store.in_chunks(|chunk| {
         let mut report = ImportReport {
             skipped: out.skipped,
             ..ImportReport::default()
@@ -302,6 +303,7 @@ pub(crate) fn store_parsed(
                 n.expires = Some(now + d.ttl * (d.ttl_factor)(n.ioc_type));
             }
             let Some(ioc) = report.add(store, &n, now) else {
+                chunk.step()?;
                 continue;
             };
             if let Some(m) = p.malware {
@@ -329,6 +331,7 @@ pub(crate) fn store_parsed(
                     report.relations += 1;
                 }
             }
+            chunk.step()?;
         }
         Ok(report)
     })

@@ -45,5 +45,5 @@ pub use import::{ImportReport, import_auto, import_csv, import_list, import_stix
 pub use matcher::{Hit, Matcher, Snapshot};
 pub use model::{Ioc, IocType, NewIoc, detect, normalize, refang, url_host};
 pub use retrohunt::{HuntQuery, RetrohuntOptions, build_queries, retrohunt};
-pub use store::{Change, IocQuery, IocStore, Relation, init, ioc_ref};
+pub use store::{Change, Chunk, ChunkLimits, IocQuery, IocStore, Relation, init, ioc_ref};
 pub use vulns::{VulnHit, match_packages};

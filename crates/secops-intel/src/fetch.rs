@@ -333,7 +333,7 @@ impl IocStore {
                 let doc: serde_json::Value = serde_json::from_str(&text)
                     .map_err(|e| IntelError::Invalid(format!("not JSON: {e}")))?;
                 let objects = stix_objects(&doc)?;
-                self.in_batch(|| import_stix_objects(self, &objects, source, now))?
+                self.in_chunks(|chunk| import_stix_objects(self, chunk, &objects, source, now))?
             }
             "csv" => import_csv(self, &text, source, now)?,
             "cisa-kev" => self.import_kev(&text, now)?,
@@ -459,8 +459,9 @@ impl IocStore {
             let objects: Vec<&serde_json::Value> =
                 env["objects"].as_array().into_iter().flatten().collect();
             if !objects.is_empty() {
-                report
-                    .merge(self.in_batch(|| import_stix_objects(self, &objects, &feed.name, now))?);
+                report.merge(self.in_chunks(|chunk| {
+                    import_stix_objects(self, chunk, &objects, &feed.name, now)
+                })?);
             }
             if let Some(last) = header(
                 &resp,
@@ -700,6 +701,163 @@ mod tests {
         let r = s.run_feed("gone", &opts, now()).unwrap();
         assert!(r.error.unwrap().contains("404"));
         assert!(s.run_feed("nope", &opts, now()).is_err());
+    }
+
+    /// Ten rows a chunk, no pause: a feed of a few dozen values spans several chunks.
+    fn chunked_store() -> IocStore {
+        IocStore::in_memory()
+            .unwrap()
+            .with_chunk_limits(crate::ChunkLimits {
+                rows: 10,
+                hold: std::time::Duration::from_secs(3600),
+                pause: std::time::Duration::ZERO,
+            })
+    }
+
+    fn list_of(n: usize) -> String {
+        (1..=n).map(|i| format!("198.51.100.{i}\n")).collect()
+    }
+
+    #[test]
+    fn counts_and_validators_span_the_chunks_of_a_run() {
+        let srv = serve(|r| match r.header("if-none-match") {
+            None => Resp::ok(list_of(95)).with("etag", "\"v1\""),
+            Some("\"v1\"") => Resp::ok(list_of(100)).with("etag", "\"v2\""),
+            _ => Resp::status(304),
+        });
+        let s = chunked_store();
+        let opts = FetchOptions::default();
+        add(&s, "big", &format!("{}/list.txt", srv.base), "list");
+        let r = s.run_feed("big", &opts, now()).unwrap();
+        assert_eq!((r.status.as_str(), r.added, r.updated), ("ok", 95, 0));
+        assert_eq!(r.report.new_iocs.len(), 95);
+        let f = s.subscription("big").unwrap().unwrap();
+        assert_eq!(f.etag.as_deref(), Some("\"v1\""));
+        assert_eq!(f.last_counts.added, 95);
+        let r = s.run_feed("big", &opts, now()).unwrap();
+        assert_eq!((r.status.as_str(), r.added, r.updated), ("ok", 5, 95));
+        let f = s.subscription("big").unwrap().unwrap();
+        assert_eq!(f.etag.as_deref(), Some("\"v2\""));
+        assert_eq!((f.last_counts.added, f.last_counts.updated), (5, 95));
+        assert_eq!(s.count().unwrap(), 100);
+    }
+
+    fn threatfox_of(ips: impl Iterator<Item = usize>) -> String {
+        let entries: Vec<serde_json::Value> = ips
+            .map(|i| {
+                serde_json::json!({"ioc_value": format!("203.0.113.{i}:443"), "ioc_type": "ip:port",
+                    "malware_printable": "Cobalt Strike", "confidence_level": 80})
+            })
+            .collect();
+        serde_json::json!({ "1001": entries }).to_string()
+    }
+
+    #[test]
+    fn a_run_failing_in_a_later_chunk_keeps_its_validator_and_the_next_run_completes_it() {
+        let srv = serve(|r| match r.header("if-none-match") {
+            None => Resp::ok(threatfox_of(1..=5)).with("etag", "\"v1\""),
+            Some("\"v1\"") => Resp::ok(threatfox_of(1..=30)).with("etag", "\"v2\""),
+            _ => Resp::status(304),
+        });
+        let s = chunked_store();
+        let opts = FetchOptions::default();
+        add(
+            &s,
+            "tf",
+            &format!("{}/export.json", srv.base),
+            "threatfox-json",
+        );
+        let r = s.run_feed("tf", &opts, now()).unwrap();
+        assert_eq!((r.status.as_str(), r.added), ("ok", 5), "{r:?}");
+        // The 25th value's malware edge fails, in the third chunk of the second run.
+        s.conn()
+            .execute_batch(
+                "CREATE TRIGGER fault BEFORE INSERT ON intel_relations
+                 WHEN NEW.from_ref = 'ip:203.0.113.25'
+                 BEGIN SELECT RAISE(ABORT, 'injected fault'); END;",
+            )
+            .unwrap();
+        let r = s.run_feed("tf", &opts, now()).unwrap();
+        assert_eq!(r.status, "error", "{r:?}");
+        assert!(r.error.as_deref().unwrap().contains("injected fault"));
+        let f = s.subscription("tf").unwrap().unwrap();
+        assert_eq!(
+            f.etag.as_deref(),
+            Some("\"v1\""),
+            "the validator did not move"
+        );
+        assert_eq!(
+            f.last_counts.added, 5,
+            "a failed run leaves the last counts"
+        );
+        let held = |i: usize| {
+            s.find(IocType::Ip, &format!("203.0.113.{i}"))
+                .unwrap()
+                .is_some()
+        };
+        assert!(held(20), "the two chunks before the fault committed");
+        assert!(!held(21) && !held(25), "the failing chunk rolled back");
+        assert!(s.conn().is_autocommit());
+        // Without the fault, the next run fetches the same document again and completes it.
+        s.conn().execute_batch("DROP TRIGGER fault").unwrap();
+        let r = s.run_feed("tf", &opts, now()).unwrap();
+        assert_eq!(
+            (r.status.as_str(), r.added, r.updated),
+            ("ok", 10, 20),
+            "{r:?}"
+        );
+        let f = s.subscription("tf").unwrap().unwrap();
+        assert_eq!(f.etag.as_deref(), Some("\"v2\""));
+        assert!((1..=30).all(held));
+        let edges = s.relations_for_ref("ip:203.0.113.25").unwrap();
+        assert_eq!(edges.len(), 1);
+    }
+
+    #[test]
+    fn a_taxii_page_failing_in_a_later_chunk_does_not_move_the_cursor() {
+        let indicators = |first: usize, n: usize| -> Vec<serde_json::Value> {
+            (first..first + n)
+                .map(|i| {
+                    serde_json::json!({"type": "indicator",
+                        "id": format!("indicator--00000000-0000-4000-8000-{i:012}"),
+                        "pattern": format!("[ipv4-addr:value = '192.0.2.{i}']"),
+                        "pattern_type": "stix", "valid_from": "2026-01-01T00:00:00Z"})
+                })
+                .collect()
+        };
+        let page1 = serde_json::json!({"more": true, "next": "p2", "objects": indicators(1, 15)});
+        let page2 = serde_json::json!({"more": false, "objects": indicators(16, 15)});
+        let srv = serve(move |r| {
+            let (body, last) = if r.path.contains("next=p2") {
+                (&page2, "2026-12-01T00:00:02Z")
+            } else {
+                (&page1, "2026-12-01T00:00:01Z")
+            };
+            Resp::ok(body.to_string()).with("X-TAXII-Date-Added-Last", last)
+        });
+        let s = chunked_store();
+        add(&s, "peer", &format!("{}/objects/", srv.base), "taxii");
+        s.conn()
+            .execute_batch(
+                "CREATE TRIGGER fault BEFORE INSERT ON intel_relations
+                 WHEN NEW.from_ref = 'indicator--00000000-0000-4000-8000-000000000028'
+                 BEGIN SELECT RAISE(ABORT, 'injected fault'); END;",
+            )
+            .unwrap();
+        let r = s.run_feed("peer", &FetchOptions::default(), now()).unwrap();
+        assert_eq!(r.status, "error", "{r:?}");
+        assert!(r.error.as_deref().unwrap().contains("injected fault"));
+        let f = s.subscription("peer").unwrap().unwrap();
+        assert_eq!(f.cursor, None, "neither page's date moved the cursor");
+        assert!(s.find(IocType::Ip, "192.0.2.15").unwrap().is_some());
+        assert!(s.conn().is_autocommit());
+        s.conn().execute_batch("DROP TRIGGER fault").unwrap();
+        let r = s.run_feed("peer", &FetchOptions::default(), now()).unwrap();
+        assert_eq!(r.status, "ok", "{r:?}");
+        assert_eq!(r.added + r.updated, 30);
+        let f = s.subscription("peer").unwrap().unwrap();
+        assert_eq!(f.cursor.as_deref(), Some("2026-12-01T00:00:02Z"));
+        assert!(s.find(IocType::Ip, "192.0.2.30").unwrap().is_some());
     }
 
     #[test]

@@ -5,7 +5,7 @@ use crate::error::{IntelError, Result};
 use crate::graph::{NAMESPACE, add_edge, made_id, store_object};
 use crate::import::{ImportReport, misp_type};
 use crate::model::{Ioc, IocType, NewIoc, refang};
-use crate::store::{IocStore, ioc_ref};
+use crate::store::{Chunk, IocStore, ioc_ref};
 use secops_core::Severity;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -176,10 +176,10 @@ pub fn import_misp_event(
     if !is_misp_event(doc) {
         return Err(IntelError::Invalid("not a MISP event".into()));
     }
-    store.in_batch(|| {
+    store.in_chunks(|chunk| {
         let mut report = ImportReport::default();
         for ev in events(doc) {
-            import_one(store, ev, source, now, &mut report)?;
+            import_one(store, chunk, ev, source, now, &mut report)?;
         }
         Ok(report)
     })
@@ -187,6 +187,7 @@ pub fn import_misp_event(
 
 fn import_one(
     store: &IocStore,
+    chunk: &mut Chunk<'_>,
     ev: &Value,
     source: &str,
     now: OffsetDateTime,
@@ -268,6 +269,7 @@ fn import_one(
             }
             values.push(r);
         }
+        chunk.step()?;
     }
     let Some(uuid) = ev["uuid"]
         .as_str()
@@ -296,14 +298,14 @@ fn import_one(
     if let Some(t) = tlp {
         obj["x_soc_tlp"] = Value::String(t);
     }
-    let conn = store.conn();
-    if store_object(&conn, &obj, source, now)? {
+    if store_object(&store.conn(), &obj, source, now)? {
         report.objects += 1;
     }
     for target in objects.iter().chain(values.iter()) {
-        if add_edge(&conn, &rid, "object-ref", target, source, now)? {
+        if add_edge(&store.conn(), &rid, "object-ref", target, source, now)? {
             report.relations += 1;
         }
+        chunk.step()?;
     }
     Ok(())
 }

@@ -8,7 +8,7 @@ use crate::vercmp::{alpm_vercmp, deb_vercmp};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use time::OffsetDateTime;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -126,60 +126,77 @@ fn is_cve(s: &str) -> bool {
 }
 
 impl IocStore {
-    /// Imports the CISA KEV JSON catalogue, replacing the stored one.
+    /// Imports the CISA KEV JSON catalogue, replacing the stored one: every entry is written
+    /// over its old row in chunked transactions, then the rows the catalogue no longer lists
+    /// are deleted, so a reader never finds the table half empty.
     pub fn import_kev(&self, json: &str, now: OffsetDateTime) -> Result<ImportReport> {
         let doc: KevDoc = serde_json::from_str(json)
             .map_err(|e| IntelError::Invalid(format!("not a KEV catalogue: {e}")))?;
-        self.in_batch(|| {
-            let conn = self.conn();
-            conn.execute("DELETE FROM intel_kev", [])?;
+        self.in_chunks(|chunk| {
             let mut r = ImportReport::default();
-            let mut stmt = conn.prepare(
-                "INSERT OR REPLACE INTO intel_kev (cve, vendor, product, name, date_added, due_date,
-                   ransomware, description, updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            )?;
+            let mut listed = HashSet::new();
             for v in doc.vulnerabilities {
                 if !is_cve(&v.cve_id) {
                     r.skipped += 1;
                     continue;
                 }
-                stmt.execute(params![
-                    v.cve_id,
-                    v.vendor_project,
-                    v.product,
-                    v.vulnerability_name,
-                    v.date_added,
-                    v.due_date,
-                    v.known_ransomware_campaign_use,
-                    v.short_description,
-                    ts(now)
-                ])?;
+                self.conn()
+                    .prepare_cached(
+                        "INSERT OR REPLACE INTO intel_kev (cve, vendor, product, name, date_added,
+                           due_date, ransomware, description, updated)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    )?
+                    .execute(params![
+                        v.cve_id,
+                        v.vendor_project,
+                        v.product,
+                        v.vulnerability_name,
+                        v.date_added,
+                        v.due_date,
+                        v.known_ransomware_campaign_use,
+                        v.short_description,
+                        ts(now)
+                    ])?;
+                listed.insert(v.cve_id);
                 r.vulns += 1;
+                chunk.step()?;
+            }
+            let stale: Vec<String> = {
+                let conn = self.conn();
+                let mut stmt = conn.prepare("SELECT cve FROM intel_kev")?;
+                let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+                rows.filter(|c| c.as_ref().map_or(true, |c| !listed.contains(c)))
+                    .collect::<rusqlite::Result<_>>()?
+            };
+            for cve in stale {
+                self.conn()
+                    .execute("DELETE FROM intel_kev WHERE cve = ?1", params![cve])?;
+                chunk.step()?;
             }
             Ok(r)
         })
     }
 
-    /// Replaces the stored rows of one OS family.
+    /// Replaces the stored rows of one OS family: each row is written over its old one in
+    /// chunked transactions, then the rows the tracker no longer lists are deleted, so a reader
+    /// never finds the family half empty.
     fn replace_vulns(
         &self,
         os_prefix: &str,
         rows: Vec<VulnRow>,
         now: OffsetDateTime,
     ) -> Result<ImportReport> {
-        self.in_batch(|| {
-            let conn = self.conn();
-            conn.execute(
-                "DELETE FROM intel_vulns WHERE os = ?1 OR os LIKE ?2",
-                params![os_prefix, format!("{os_prefix}:%")],
-            )?;
-            let mut stmt = conn.prepare(
-                "INSERT OR REPLACE INTO intel_vulns (os, package, advisory, affected, fixed, status,
-                   severity, cves, updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            )?;
+        self.in_chunks(|chunk| {
             let mut r = ImportReport::default();
+            let mut listed = HashSet::new();
             for (os, package, advisory, affected, fixed, status, severity, cves) in rows {
-                stmt.execute(params![
+                self.conn()
+                    .prepare_cached(
+                        "INSERT OR REPLACE INTO intel_vulns (os, package, advisory, affected, fixed,
+                           status, severity, cves, updated)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    )?
+                    .execute(params![
                     os,
                     package,
                     advisory,
@@ -190,7 +207,27 @@ impl IocStore {
                     serde_json::to_string(&cves).unwrap_or_else(|_| "[]".into()),
                     ts(now)
                 ])?;
+                listed.insert((os, package, advisory));
                 r.vulns += 1;
+                chunk.step()?;
+            }
+            let stale: Vec<(String, String, String)> = {
+                let conn = self.conn();
+                let mut stmt = conn.prepare(
+                    "SELECT os, package, advisory FROM intel_vulns WHERE os = ?1 OR os LIKE ?2",
+                )?;
+                let rows = stmt.query_map(params![os_prefix, format!("{os_prefix}:%")], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
+                rows.filter(|k| k.as_ref().map_or(true, |k| !listed.contains(k)))
+                    .collect::<rusqlite::Result<_>>()?
+            };
+            for (os, package, advisory) in stale {
+                self.conn().execute(
+                    "DELETE FROM intel_vulns WHERE os = ?1 AND package = ?2 AND advisory = ?3",
+                    params![os, package, advisory],
+                )?;
+                chunk.step()?;
             }
             Ok(r)
         })
@@ -529,5 +566,60 @@ mod tests {
         // Reimporting replaces rather than accumulates.
         assert_eq!(s.import_debian_tracker(DEBIAN, now()).unwrap().vulns, 3);
         assert!(s.import_debian_tracker("[]", now()).is_err());
+    }
+
+    #[test]
+    fn kev_and_tracker_replaces_span_chunks_and_drop_only_unlisted_rows() {
+        let s = IocStore::in_memory()
+            .unwrap()
+            .with_chunk_limits(crate::ChunkLimits {
+                rows: 2,
+                hold: std::time::Duration::from_secs(3600),
+                pause: std::time::Duration::ZERO,
+            });
+        let kev = |ids: std::ops::Range<usize>| {
+            let v: Vec<serde_json::Value> = ids
+                .map(|i| {
+                    serde_json::json!({"cveID": format!("CVE-2026-{i:04}"), "vendorProject": "V",
+                    "product": "P", "vulnerabilityName": "N", "dateAdded": "2026-12-01",
+                    "shortDescription": "", "dueDate": "2026-12-22",
+                    "knownRansomwareCampaignUse": "Unknown"})
+                })
+                .collect();
+            serde_json::json!({ "vulnerabilities": v }).to_string()
+        };
+        assert_eq!(s.import_kev(&kev(0..9), now()).unwrap().vulns, 9);
+        assert_eq!(s.import_kev(&kev(5..12), now()).unwrap().vulns, 7);
+        assert!(
+            s.kev("CVE-2026-0004").unwrap().is_none(),
+            "dropped from the catalogue"
+        );
+        assert!(s.kev("CVE-2026-0005").unwrap().is_some());
+        assert!(s.kev("CVE-2026-0011").unwrap().is_some());
+        assert_eq!(s.kev_list(None, 100).unwrap().0, 7);
+        // The Debian fixture over several chunks, then again: the same rows, none lost.
+        let first = s.import_debian_tracker(DEBIAN, now()).unwrap().vulns;
+        assert!(first > 2, "the fixture spans chunks");
+        assert_eq!(s.import_debian_tracker(DEBIAN, now()).unwrap().vulns, first);
+        let rows: i64 = s
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM intel_vulns WHERE os LIKE 'debian:%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows as usize, first);
+        // An Arch import replaces only the Arch family.
+        s.import_arch_tracker(ARCH, now()).unwrap();
+        let after: i64 = s
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM intel_vulns WHERE os LIKE 'debian:%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(after, rows);
     }
 }

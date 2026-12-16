@@ -2,7 +2,7 @@
 
 use crate::error::{IntelError, Result};
 use crate::model::{Ioc, IocType, NewIoc, detect, normalize, refang};
-use crate::store::{Change, IocStore, ioc_ref};
+use crate::store::{Change, Chunk, IocStore, ioc_ref};
 use rusqlite::params;
 use secops_core::Severity;
 use serde::Serialize;
@@ -77,7 +77,8 @@ pub fn import_auto(
             return crate::misp::import_misp_event(store, &doc, source, now);
         }
         if let Ok(objects) = stix_objects(&doc) {
-            return store.in_batch(|| import_stix_objects(store, &objects, source, now));
+            return store
+                .in_chunks(|chunk| import_stix_objects(store, chunk, &objects, source, now));
         }
     }
     let first = head
@@ -106,14 +107,20 @@ pub fn import_list(
     now: OffsetDateTime,
 ) -> ImportReport {
     store
-        .in_batch(|| Ok(list_rows(store, text, source, now)))
+        .in_chunks(|chunk| list_rows(store, chunk, text, source, now))
         .unwrap_or_else(|e| {
             tracing::warn!(error = %e, "intel list import could not commit");
             ImportReport::default()
         })
 }
 
-fn list_rows(store: &IocStore, text: &str, source: &str, now: OffsetDateTime) -> ImportReport {
+fn list_rows(
+    store: &IocStore,
+    chunk: &mut Chunk<'_>,
+    text: &str,
+    source: &str,
+    now: OffsetDateTime,
+) -> Result<ImportReport> {
     let (values, skipped) = parse_list(text, source);
     let mut report = ImportReport {
         skipped,
@@ -121,8 +128,9 @@ fn list_rows(store: &IocStore, text: &str, source: &str, now: OffsetDateTime) ->
     };
     for n in &values {
         report.add(store, n, now);
+        chunk.step()?;
     }
-    report
+    Ok(report)
 }
 
 /// The values of a plain list, with the count of lines that were not values.
@@ -215,11 +223,12 @@ pub fn import_csv(
     source: &str,
     now: OffsetDateTime,
 ) -> Result<ImportReport> {
-    store.in_batch(|| csv_rows(store, text, source, now))
+    store.in_chunks(|chunk| csv_rows(store, chunk, text, source, now))
 }
 
 fn csv_rows(
     store: &IocStore,
+    chunk: &mut Chunk<'_>,
     text: &str,
     source: &str,
     now: OffsetDateTime,
@@ -303,6 +312,7 @@ fn csv_rows(
             n.severity = s;
         }
         report.add(store, &n, now);
+        chunk.step()?;
     }
     Ok(report)
 }
@@ -507,7 +517,7 @@ pub fn import_stix(
     let doc: serde_json::Value =
         serde_json::from_str(json).map_err(|e| IntelError::Invalid(format!("not JSON: {e}")))?;
     let objects = stix_objects(&doc)?;
-    store.in_batch(|| import_stix_objects(store, &objects, source, now))
+    store.in_chunks(|chunk| import_stix_objects(store, chunk, &objects, source, now))
 }
 
 /// The TLP level a marking definition stands for: the STIX 2.1 and TLP 2.0 standard ids, or a
@@ -544,9 +554,10 @@ fn bundle_tlp(o: &serde_json::Value) -> Option<String> {
     Some(if t == "white" { "clear".into() } else { t })
 }
 
-/// The import of already parsed STIX objects; the caller holds the batch.
+/// The import of already parsed STIX objects, inside the caller's [`IocStore::in_chunks`] run.
 pub(crate) fn import_stix_objects(
     store: &IocStore,
+    chunk: &mut Chunk<'_>,
     objects: &[&serde_json::Value],
     source: &str,
     now: OffsetDateTime,
@@ -618,13 +629,14 @@ pub(crate) fn import_stix_objects(
             }
             known.insert(id.to_owned());
         }
+        chunk.step()?;
     }
-    let conn = store.conn();
+    // Each lookup and edge takes the connection on its own, so no guard is held at a step.
     let exists = |r: &str| -> rusqlite::Result<bool> {
         if known.contains(r) {
             return Ok(true);
         }
-        conn.query_row(
+        store.conn().query_row(
             "SELECT EXISTS(SELECT 1 FROM intel_objects WHERE stix_id = ?1)",
             params![r],
             |row| row.get(0),
@@ -633,7 +645,8 @@ pub(crate) fn import_stix_objects(
     let kept = |r: &str| KEPT.contains(&r.split("--").next().unwrap_or(""));
     for (ind, values) in &refs {
         for v in values {
-            add_edge(&conn, ind, "pattern", v, source, now)?;
+            add_edge(&store.conn(), ind, "pattern", v, source, now)?;
+            chunk.step()?;
         }
     }
     for o in objects {
@@ -674,7 +687,7 @@ pub(crate) fn import_stix_objects(
                     edges.push((id.to_owned(), "object-ref".into(), r.to_owned()));
                     // A report naming an indicator also names its values directly.
                     for v in refs.get(r).into_iter().flatten() {
-                        if add_edge(&conn, id, "object-ref", v, source, now)? {
+                        if add_edge(&store.conn(), id, "object-ref", v, source, now)? {
                             report.relations += 1;
                         }
                     }
@@ -687,11 +700,12 @@ pub(crate) fn import_stix_objects(
                 && kept(&t)
                 && exists(&f)?
                 && exists(&t)?
-                && add_edge(&conn, &f, &r, &t, source, now)?
+                && add_edge(&store.conn(), &f, &r, &t, source, now)?
             {
                 report.relations += 1;
             }
         }
+        chunk.step()?;
     }
     Ok(report)
 }

@@ -8,6 +8,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 
 pub fn init(conn: &Connection) -> rusqlite::Result<()> {
@@ -86,10 +87,105 @@ pub fn ioc_ref(t: IocType, value: &str) -> String {
     format!("{}:{value}", t.as_str())
 }
 
+/// How long one transaction of a long write may hold SQLite's write lock. The database is
+/// shared: every other writer of the server opens it with a 10 s busy timeout, and SQLite's
+/// busy handler retries a waiting writer at most every 100 ms. A chunk ends at `rows` rows or
+/// after `hold`, whichever comes first, and the lock then stays free for `pause`, at least the
+/// busy handler's longest sleep, so every writer already waiting wakes inside the gap and
+/// takes the lock. No writer waits on an import for much longer than `hold + pause`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChunkLimits {
+    /// Most rows (or objects) one transaction writes.
+    pub rows: usize,
+    /// Longest one transaction stays open.
+    pub hold: Duration,
+    /// How long the lock is left free after each commit.
+    pub pause: Duration,
+}
+
+impl Default for ChunkLimits {
+    /// 5000 rows or 200 ms, then 100 ms free. The time cap is what other writers feel: one
+    /// waits at most about 300 ms, a thirtieth of its busy timeout. The 100 ms pause is
+    /// SQLite's longest busy-handler sleep, so a waiting writer always wakes inside it; a
+    /// shorter one could fall between two polls. A feed upsert takes well under 0.1 ms (about
+    /// 0.07 ms in a debug build), so the time cap usually ends a chunk and the row cap is a
+    /// backstop on the size of one transaction. When the time cap ends a chunk, a long import
+    /// runs at two thirds of its unchunked speed.
+    fn default() -> Self {
+        ChunkLimits {
+            rows: 5000,
+            hold: Duration::from_millis(200),
+            pause: Duration::from_millis(100),
+        }
+    }
+}
+
+/// The open transaction of an [`IocStore::in_chunks`] run.
+pub struct Chunk<'a> {
+    store: &'a IocStore,
+    limits: ChunkLimits,
+    held: Option<MutexGuard<'a, ()>>,
+    open: bool,
+    rows: usize,
+    began: Instant,
+    commits: usize,
+}
+
+impl Chunk<'_> {
+    /// Counts one row written. When the chunk is full it commits, waits out the pause with
+    /// the lock free, and opens the next. Call it with no connection guard held.
+    pub fn step(&mut self) -> Result<()> {
+        self.rows += 1;
+        if self.rows >= self.limits.rows || self.began.elapsed() >= self.limits.hold {
+            self.commit()?;
+            std::thread::sleep(self.limits.pause);
+            self.begin()?;
+        }
+        Ok(())
+    }
+
+    /// Chunks committed so far.
+    pub fn commits(&self) -> usize {
+        self.commits
+    }
+
+    fn begin(&mut self) -> Result<()> {
+        self.held = Some(
+            self.store
+                .batch
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        self.store.conn().execute_batch("BEGIN IMMEDIATE")?;
+        self.open = true;
+        self.rows = 0;
+        self.began = Instant::now();
+        Ok(())
+    }
+
+    fn commit(&mut self) -> Result<()> {
+        self.store.conn().execute_batch("COMMIT")?;
+        self.open = false;
+        self.commits += 1;
+        self.held = None;
+        Ok(())
+    }
+}
+
+impl Drop for Chunk<'_> {
+    fn drop(&mut self) {
+        if self.open {
+            let _ = self.store.conn().execute_batch("ROLLBACK");
+        }
+    }
+}
+
 pub struct IocStore {
     conn: Mutex<Connection>,
-    /// Held for the whole of a [`IocStore::in_batch`] transaction so two batches never nest.
+    /// Held for the whole of an [`IocStore::in_batch`] transaction, and for each chunk of an
+    /// [`IocStore::in_chunks`] run, so two transactions on this connection never nest.
     batch: Mutex<()>,
+    chunk_limits: ChunkLimits,
     /// The compiled warninglists, dropped whenever a list changes.
     pub(crate) warn_cache: RwLock<Option<Arc<crate::warninglist::WarnSet>>>,
     /// Feeds being fetched now, so a feed never runs twice at once.
@@ -134,6 +230,7 @@ impl IocStore {
         Ok(IocStore {
             conn: Mutex::new(conn),
             batch: Mutex::new(()),
+            chunk_limits: ChunkLimits::default(),
             warn_cache: RwLock::new(None),
             running: Mutex::new(std::collections::HashSet::new()),
         })
@@ -147,12 +244,20 @@ impl IocStore {
         IocStore::new(Connection::open_in_memory()?)
     }
 
+    /// Sets how long imports may hold the write lock (see [`ChunkLimits`]).
+    pub fn with_chunk_limits(mut self, limits: ChunkLimits) -> IocStore {
+        self.chunk_limits = limits;
+        self
+    }
+
     pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Runs `f` inside one transaction, so a feed of many thousand values commits once instead
-    /// of once per value. `f` uses the store as usual; an error or a panic rolls back.
+    /// Runs `f` inside one transaction; an error or a panic rolls back. Only for small writes
+    /// that must land together (a report with its edges, one batch of sightings): the
+    /// transaction holds the database's write lock until it ends, so anything that can grow
+    /// with a feed or a file uses [`IocStore::in_chunks`].
     pub fn in_batch<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
         struct Rollback<'a>(&'a IocStore, bool);
         impl Drop for Rollback<'_> {
@@ -168,6 +273,30 @@ impl IocStore {
         let out = f()?;
         self.conn().execute_batch("COMMIT")?;
         guard.1 = true;
+        Ok(out)
+    }
+
+    /// Runs a long write (a feed import, a table replace, a rescore) as a series of short
+    /// transactions. `f` calls [`Chunk::step`] after each row or object it writes; once the
+    /// chunk reaches [`ChunkLimits::rows`] rows or has been open [`ChunkLimits::hold`], it
+    /// commits, leaves the lock free for [`ChunkLimits::pause`] so other writers on the
+    /// database get in, and opens the next. An error or a panic rolls back only the open
+    /// chunk: what earlier chunks wrote stays, so `f` must write only what is correct to keep
+    /// if a later chunk fails (upserts, never a delete-then-reinsert), and a caller advances a
+    /// cursor or validator only after this returns `Ok`.
+    pub fn in_chunks<T>(&self, f: impl FnOnce(&mut Chunk<'_>) -> Result<T>) -> Result<T> {
+        let mut chunk = Chunk {
+            store: self,
+            limits: self.chunk_limits,
+            held: None,
+            open: false,
+            rows: 0,
+            began: Instant::now(),
+            commits: 0,
+        };
+        chunk.begin()?;
+        let out = f(&mut chunk)?;
+        chunk.commit()?;
         Ok(out)
     }
 
@@ -613,5 +742,177 @@ mod tests {
         assert!(s.delete(i.id).unwrap());
         assert!(!s.delete(i.id).unwrap());
         assert!(s.relations_for_ref(&key).unwrap().is_empty());
+    }
+
+    /// Limits that end a chunk every `rows` rows and never pause, for counting chunks.
+    fn by_rows(rows: usize) -> ChunkLimits {
+        ChunkLimits {
+            rows,
+            hold: Duration::from_secs(3600),
+            pause: Duration::ZERO,
+        }
+    }
+
+    #[test]
+    fn chunks_end_at_the_row_or_time_cap() {
+        let s = IocStore::in_memory()
+            .unwrap()
+            .with_chunk_limits(by_rows(10));
+        let commits = s
+            .in_chunks(|chunk| {
+                for i in 0..95 {
+                    s.upsert(&ioc(&format!("10.0.0.{i}")), t0())?;
+                    chunk.step()?;
+                }
+                Ok(chunk.commits())
+            })
+            .unwrap();
+        assert_eq!(
+            commits, 9,
+            "95 rows at 10 a chunk commit 9 full chunks before the last"
+        );
+        assert_eq!(s.count().unwrap(), 95);
+        let s = IocStore::in_memory()
+            .unwrap()
+            .with_chunk_limits(ChunkLimits {
+                rows: 1000,
+                hold: Duration::ZERO,
+                pause: Duration::ZERO,
+            });
+        let commits = s
+            .in_chunks(|chunk| {
+                for i in 0..5 {
+                    s.upsert(&ioc(&format!("10.0.1.{i}")), t0())?;
+                    chunk.step()?;
+                }
+                Ok(chunk.commits())
+            })
+            .unwrap();
+        assert_eq!(
+            commits, 5,
+            "a chunk past its hold time commits at the next row"
+        );
+    }
+
+    #[test]
+    fn a_failing_chunk_rolls_back_alone_and_leaves_no_transaction_open() {
+        let s = IocStore::in_memory()
+            .unwrap()
+            .with_chunk_limits(by_rows(10));
+        let r = s.in_chunks(|chunk| {
+            for i in 0..35 {
+                s.upsert(&ioc(&format!("10.0.2.{i}")), t0())?;
+                if i == 34 {
+                    return Err(IntelError::Invalid("injected fault".into()));
+                }
+                chunk.step()?;
+            }
+            Ok(())
+        });
+        assert!(r.unwrap_err().to_string().contains("injected"));
+        assert_eq!(
+            s.count().unwrap(),
+            30,
+            "the three committed chunks stay; the fourth's five rows are gone"
+        );
+        assert!(s.find(IocType::Ip, "10.0.2.29").unwrap().is_some());
+        assert!(s.find(IocType::Ip, "10.0.2.30").unwrap().is_none());
+        assert!(s.conn().is_autocommit(), "the failed chunk was rolled back");
+        // A panic rolls back the same way.
+        let p = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            s.in_chunks(|_| -> Result<()> {
+                s.upsert(&ioc("10.0.3.1"), t0())?;
+                panic!("injected panic")
+            })
+        }));
+        assert!(p.is_err());
+        assert!(s.find(IocType::Ip, "10.0.3.1").unwrap().is_none());
+        assert!(s.conn().is_autocommit());
+    }
+
+    /// Runs an import that keeps writing for `run` on a WAL file, with the server's 10 s busy
+    /// timeout, while a second connection with a 1 s busy timeout writes every 20 ms, as
+    /// the server's other writers do. Returns the other writer's good writes, its error if one
+    /// failed, and the import's rows and commits.
+    fn import_beside_a_writer(
+        limits: ChunkLimits,
+        run: Duration,
+    ) -> (usize, Option<rusqlite::Error>, usize, usize) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("soc.db");
+        let c = Connection::open(&path).unwrap();
+        c.busy_timeout(Duration::from_secs(10)).unwrap();
+        let mode: String = c
+            .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+        let store = Arc::new(IocStore::new(c).unwrap().with_chunk_limits(limits));
+        let other = Connection::open(&path).unwrap();
+        other.busy_timeout(Duration::from_secs(1)).unwrap();
+        other
+            .execute_batch("CREATE TABLE other_writer (n INTEGER NOT NULL)")
+            .unwrap();
+        let (started, wait) = std::sync::mpsc::channel();
+        let s = store.clone();
+        let importer = std::thread::spawn(move || {
+            s.in_chunks(|chunk| {
+                let begun = Instant::now();
+                let mut rows = 0;
+                while begun.elapsed() < run {
+                    let n = NewIoc::new(IocType::Domain, &format!("h{rows}.example"), "feed-a");
+                    s.upsert(&n, t0())?;
+                    if rows == 0 {
+                        started.send(()).unwrap();
+                    }
+                    rows += 1;
+                    chunk.step()?;
+                }
+                Ok((rows, chunk.commits() + 1))
+            })
+        });
+        // From here the import holds an open write transaction.
+        wait.recv().unwrap();
+        let (mut good, mut failed) = (0, None);
+        while !importer.is_finished() {
+            match other.execute("INSERT INTO other_writer (n) VALUES (?1)", [good as i64]) {
+                Ok(_) => good += 1,
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (rows, commits) = importer.join().unwrap().unwrap();
+        (good, failed, rows, commits)
+    }
+
+    #[test]
+    fn another_writer_gets_in_while_a_long_import_runs() {
+        let (good, failed, rows, commits) =
+            import_beside_a_writer(ChunkLimits::default(), Duration::from_secs(2));
+        eprintln!("chunked import: {rows} rows in {commits} chunks; other writer {good} writes");
+        assert!(failed.is_none(), "the other writer failed: {failed:?}");
+        assert!(good >= 3, "the other writer got in only {good} times");
+        assert!(commits > 1);
+    }
+
+    #[test]
+    fn one_long_transaction_locks_the_other_writer_out() {
+        // The import as it was before chunking: one transaction for the whole run.
+        let whole = ChunkLimits {
+            rows: usize::MAX,
+            hold: Duration::MAX,
+            pause: Duration::ZERO,
+        };
+        let (good, failed, _, commits) = import_beside_a_writer(whole, Duration::from_secs(2));
+        assert_eq!(commits, 1);
+        assert_eq!(good, 0);
+        let e = failed.expect("the other writer should time out");
+        assert_eq!(
+            e.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy),
+            "{e}"
+        );
     }
 }
