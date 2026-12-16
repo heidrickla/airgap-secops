@@ -1,0 +1,34 @@
+id: impossible-travel
+title: Same user logged in from two addresses within a minute
+description: >
+  One account logged in from two different source addresses within a minute. A person cannot
+  be in two places at once, so either credentials are shared or stolen, or a session is being
+  relayed. It is a rough stand-in for impossible travel on a network with no geolocation.
+severity: high
+risk: 40
+techniques:
+  - {id: T1078, tactic: initial-access}
+kind: stream
+detection:
+  login:
+    action: login_success
+  condition: login
+threshold:
+  count: 2
+  within: 1m
+  by: [user]
+  distinct: src_ip
+tests:
+  - events:
+      - {kind: sshd, action: login_success, user: bob, src_ip: 203.0.113.9, host: web1}
+      - {kind: sshd, action: login_success, user: bob, src_ip: 198.51.100.4, host: db1}
+  - name: same address twice is fine
+    fires: 0
+    events:
+      - {kind: sshd, action: login_success, user: bob, src_ip: 203.0.113.9, host: web1}
+      - {kind: sshd, action: login_success, user: bob, src_ip: 203.0.113.9, host: db1}
+  - name: two minutes apart is fine
+    fires: 0
+    events:
+      - {kind: sshd, action: login_success, user: bob, src_ip: 203.0.113.9, host: web1}
+      - {kind: sshd, action: login_success, user: bob, src_ip: 198.51.100.4, host: db1, _after: 120}

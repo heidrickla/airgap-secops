@@ -1,0 +1,25 @@
+id: vcenter-login-failure-burst
+title: vCenter login failures
+description: >
+  Several failed vCenter logins in a few minutes. vCenter administers every VM and host in
+  the estate, including the vault and the SOC, so guessing its passwords is aiming straight
+  at the top of the infrastructure.
+severity: high
+risk: 40
+techniques:
+  - {id: T1110, tactic: credential-access}
+kind: stream
+detection:
+  failed:
+    kind: vcenter
+    action: login_failure
+  condition: failed
+threshold:
+  count: 5
+  within: 10m
+tests:
+  - events:
+      - {kind: vcenter, action: login_failure, host: vcenter, user: administrator, src_ip: 10.0.0.66, _repeat: 5}
+  - fires: 0
+    events:
+      - {kind: vcenter, action: login_failure, host: vcenter, user: administrator, _repeat: 2}

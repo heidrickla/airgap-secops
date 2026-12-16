@@ -1,0 +1,30 @@
+id: vcenter-sensitive-vm-power
+title: Sensitive VM powered off, reset or suspended
+description: >
+  A VM named in crown.sensitive_vms (the vault, the SOC, the forge, Home Assistant) was
+  powered off, reset or suspended. Stopping the SOC blinds detection and stopping the vault
+  or the forge halts the estate; ransomware on ESXi stops VMs before it encrypts them.
+severity: high
+risk: 45
+techniques:
+  - {id: T1529, tactic: impact}
+kind: stream
+detection:
+  power:
+    kind: vcenter
+    vcenter.event: vm_power
+    vcenter.sensitive: "true"
+  starting:
+    vcenter.power: "on"
+  condition: power and not starting
+tests:
+  - events:
+      - {kind: vcenter, action: vm_power, host: vcenter, user: "VSPHERE.LOCAL\\alice", vcenter.vm: soc, vcenter.event: vm_power, vcenter.power: "off", vcenter.sensitive: "true"}
+  - name: powering on stays quiet
+    fires: 0
+    events:
+      - {kind: vcenter, action: vm_power, host: vcenter, vcenter.vm: soc, vcenter.event: vm_power, vcenter.power: "on", vcenter.sensitive: "true"}
+  - name: other VMs stay quiet
+    fires: 0
+    events:
+      - {kind: vcenter, action: vm_power, host: vcenter, vcenter.vm: scratch, vcenter.event: vm_power, vcenter.power: "off"}

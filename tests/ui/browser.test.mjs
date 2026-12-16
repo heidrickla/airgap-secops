@@ -1,0 +1,72 @@
+// Loads every page in headless Chrome against the mock server. Skipped when no Chrome is installed.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createMock } from './mock-server.mjs';
+import { findChrome, launch, visit, evalJs, signIn, PAGES } from './browser-lib.mjs';
+
+const chrome = findChrome();
+
+test('every page renders without console errors and fits a 390 px screen', { skip: chrome ? false : 'no chrome installed', timeout: 240000 }, async () => {
+  const mock = createMock();
+  const base = await mock.listen(0);
+  const b = await launch(chrome);
+  try {
+    await signIn(b, base);
+    for (const [name, hash] of PAGES) {
+      for (const width of [1400, 390]) {
+        b.errors.length = 0;
+        await visit(b, `${base}/index.html${hash}`, { width, height: 900 });
+        const errs = b.errors.filter((e) => !(name === 'search-error' && /status of 400/.test(e)));
+        assert.deepEqual(errs, [], `${name} at ${width}px`);
+        const text = await evalJs(b, 'document.querySelector("#view").innerText');
+        assert.ok(text.length > 40 && !/^Loading/.test(text.trim()) && !/Something went wrong/.test(text), `${name} rendered: ${text.slice(0, 80)}`);
+        assert.ok((await evalJs(b, 'document.documentElement.scrollWidth - innerWidth')) <= 0, `${name} scrolls sideways at ${width}px`);
+      }
+    }
+    // The search error underline is drawn for the offending command.
+    await visit(b, `${base}/index.html${PAGES.find((p) => p[0] === 'search-error')[1]}`);
+    assert.equal(await evalJs(b, 'document.querySelector("#hl .tk-err").textContent'), 'frobnicate');
+    // An unauthenticated visit lands on the login page.
+    await b.cdp.send('Network.clearBrowserCookies');
+    await visit(b, `${base}/index.html#/overview`);
+    assert.match(await evalJs(b, 'location.pathname'), /login\.html$/);
+  } finally {
+    await b.close();
+    await mock.close();
+  }
+});
+
+test('a page visited again in one session opens one dialog per click', { skip: chrome ? false : 'no chrome installed', timeout: 120000 }, async () => {
+  const mock = createMock();
+  const base = await mock.listen(0);
+  const b = await launch(chrome);
+  const settle = 'new Promise((r) => setTimeout(r, 500))';
+  try {
+    await signIn(b, base);
+    await visit(b, `${base}/index.html#/dashboards`);
+    // Leave and come back twice without a reload, the way the nav does it.
+    for (const hash of ['#/overview', '#/dashboards', '#/search', '#/dashboards']) {
+      await evalJs(b, `location.hash = '${hash}'; ${settle}`);
+    }
+    await evalJs(b, `document.querySelector('#newd').click(); ${settle}`);
+    assert.equal(await evalJs(b, 'document.querySelectorAll("dialog[open]").length'), 1, 'New dashboard opened one dialog');
+    await evalJs(b, `document.querySelector('dialog[open] [data-no]').click(); ${settle}`);
+    assert.equal(await evalJs(b, 'document.querySelectorAll("dialog[open]").length'), 0, 'one Cancel closed it');
+    await evalJs(b, `document.querySelector('#newd').click(); ${settle}`);
+    await evalJs(b, `document.querySelector('dialog[open] #dn').value = 'SSH activity'; document.querySelector('dialog[open] [data-yes]').click(); ${settle}`);
+    assert.equal(await evalJs(b, 'document.querySelectorAll("dialog[open]").length'), 0, 'one Create closed it');
+    assert.match(await evalJs(b, 'document.querySelector("#view").innerText'), /SSH activity/i);
+    // Rename it, then delete it: both close in one click and the tab follows.
+    await evalJs(b, `document.querySelector('#rend').click(); ${settle}`);
+    await evalJs(b, `document.querySelector('dialog[open] #dn').value = 'SSH logins'; document.querySelector('dialog[open] [data-yes]').click(); ${settle}`);
+    assert.equal(await evalJs(b, 'document.querySelectorAll("dialog[open]").length'), 0, 'one Rename closed it');
+    assert.match(await evalJs(b, 'document.querySelector(".tabs").innerText'), /SSH logins/i);
+    await evalJs(b, `document.querySelector('#deld').click(); ${settle}`);
+    await evalJs(b, `document.querySelector('dialog[open] [data-yes]').click(); ${settle}`);
+    assert.equal(await evalJs(b, 'document.querySelectorAll("dialog[open]").length'), 0, 'one Delete closed the confirmation');
+    assert.doesNotMatch(await evalJs(b, 'document.querySelector("#view").innerText'), /SSH logins/i);
+  } finally {
+    await b.close();
+    await mock.close();
+  }
+});

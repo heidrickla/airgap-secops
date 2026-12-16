@@ -1,0 +1,37 @@
+id: new-admin-account-review
+name: New admin account review
+description: A new privileged account appeared. Shows what the account did since, asks an analyst, and disables it through the SSH command connector only when approved.
+enabled: true
+trigger:
+  type: alert
+  rule_ids: [user-added-admin-group, new-user-account]
+steps:
+  - id: history
+    kind: query
+    query: 'user="{{entities.user.0}}" | stats count, dc(src_ip) as sources, values(action) as actions by host'
+    range: -24h
+    next: flag
+  - id: flag
+    kind: set
+    status: triage
+    add_tags: [privilege, review]
+    next: review
+  - id: review
+    kind: approve
+    prompt: 'Disable account {{entities.user.0}}? It was created with admin rights.'
+    on_reject: keep_note
+    next: disable
+  - id: disable
+    kind: action
+    connector: ssh-admin
+    action: disable_account
+    params:
+      user: '{{entities.user.0}}'
+      host: '{{entities.host.0}}'
+    next: disabled_note
+  - id: disabled_note
+    kind: note
+    text: 'Disabling {{entities.user.0}} on {{entities.host.0}} was requested.'
+  - id: keep_note
+    kind: note
+    text: 'An analyst reviewed {{entities.user.0}} and kept the account.'

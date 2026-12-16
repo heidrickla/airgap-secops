@@ -1,0 +1,47 @@
+[Unit]
+Description=airgap-secops endpoint agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Root, because the agent watches every process, file and socket on the host
+# and carries out response actions (isolation, kill, quarantine) anywhere.
+# The bounding set keeps only the capabilities those need.
+ExecStart=/usr/local/bin/airgap-agent --config /etc/airgap-agent/agent.toml run
+Restart=always
+RestartSec=10
+# CAP_NET_ADMIN: the process connector and nftables isolation.
+# CAP_SYS_ADMIN: fanotify. CAP_SYS_PTRACE: other users' /proc entries.
+# CAP_DAC_*, CAP_CHOWN, CAP_FOWNER: collect, quarantine and restore any file.
+# CAP_KILL: kill and the ransomware response. CAP_AUDIT_READ: the journal.
+# CAP_NET_BIND_SERVICE, CAP_SETUID, CAP_SETGID: the decoy listener process
+# binds the ports its policy names (22, 80, ...) and then drops to nobody
+# before it reads a byte from the network.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER CAP_KILL CAP_AUDIT_READ CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID
+NoNewPrivileges=true
+# No ProtectSystem, ProtectHome or PrivateTmp: the agent must see and act on
+# the real /home, /tmp and system directories, which is where attackers work.
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+# yara-x compiles rules to native code at run time, so writable-executable
+# memory stays allowed (no MemoryDenyWriteExecute).
+UMask=0077
+# Keep the agent light and alive: low CPU and IO weight, bounded memory, and
+# last in line for the OOM killer.
+Nice=10
+CPUWeight=20
+IOWeight=20
+MemoryMax=512M
+OOMScoreAdjust=-500
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,41 @@
+id: linux-crown-host-key-or-unit
+title: SSH key or service added on a crown-jewel host
+description: >
+  An authorized_keys file was written or a systemd service enabled on a host listed in
+  crown.crown_hosts (the vault VM, the forge, the SOC). Either gives whoever did it a way
+  back in after a reboot or password change, on exactly the machines an attacker most wants
+  to keep.
+severity: critical
+risk: 60
+techniques:
+  - {id: T1098.004, tactic: persistence}
+  - {id: T1543.002, tactic: persistence}
+kind: stream
+detection:
+  crown:
+    tags|contains: "crown:host"
+  key:
+    file.path|endswith: authorized_keys
+    action: [file_create, file_modify]
+  key_replaced:
+    file.target_path|endswith: authorized_keys
+    action: file_rename
+  unit_file:
+    kind: edr.file
+    action: [file_create, file_modify]
+    file.path|startswith: [/etc/systemd/system/, /usr/lib/systemd/system/, /lib/systemd/system/]
+  enabled:
+    action: service_enabled
+  condition: crown and (key or key_replaced or unit_file or enabled)
+tests:
+  - events:
+      - {kind: edr.file, source: agent, action: file_modify, host: vault, file.path: /home/alice/.ssh/authorized_keys, tags: "crown:host"}
+  - events:
+      - {kind: systemd, action: service_enabled, host: forge, systemd.unit: sync.service, tags: "crown:host"}
+  - name: an editor's atomic replace is a rename onto the file
+    events:
+      - {kind: edr.file, source: agent, action: file_rename, host: vault, file.path: /root/.ssh/.authorized_keys.swp, file.target_path: /root/.ssh/authorized_keys, tags: "crown:host"}
+  - name: other hosts are the generic rules' business
+    fires: 0
+    events:
+      - {kind: systemd, action: service_enabled, host: web1, systemd.unit: sync.service}

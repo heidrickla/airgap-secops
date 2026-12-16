@@ -1,0 +1,30 @@
+id: forge-force-push-protected
+title: Force push to a main branch on the forge
+description: >
+  History on main (or master) was rewritten by a force push or the branch deleted, or
+  branch protection was changed so it could be. Main is what CI builds and deploys, so rewriting it can slip
+  malicious code past review and erase the commits that would show it.
+severity: high
+risk: 50
+techniques:
+  - {id: T1565.001, tactic: impact}
+  - {id: T1195.002, tactic: initial-access}
+kind: stream
+detection:
+  forced:
+    kind: forge
+    forge.event: [force_push, branch_deleted]
+    forge.branch: [main, master]
+  protection:
+    kind: forge
+    forge.event: branch_protection_change
+  condition: forced or protection
+tests:
+  - events:
+      - {kind: forge, action: push, host: forge, user: alice, forge.event: force_push, forge.branch: main, forge.repo: alice/infra}
+  - events:
+      - {kind: forge, action: config_change, host: forge, user: alice, forge.event: branch_protection_change, forge.repo: alice/infra}
+  - name: force push to a feature branch stays quiet
+    fires: 0
+    events:
+      - {kind: forge, action: push, host: forge, user: alice, forge.event: force_push, forge.branch: feat/x}

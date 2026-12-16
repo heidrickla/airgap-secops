@@ -1,0 +1,33 @@
+id: ssh-success-after-failures
+title: SSH login succeeded after repeated failures
+description: >
+  A login succeeded from an address that had just failed several times. This is the moment
+  a brute force or spray works, so treat the account as compromised until proven otherwise.
+severity: critical
+risk: 70
+techniques:
+  - {id: T1110, tactic: credential-access}
+  - {id: T1078, tactic: initial-access}
+kind: stream
+detection:
+  failed:
+    kind: sshd
+    action: login_failure
+  success:
+    kind: sshd
+    action: login_success
+  condition: success
+prior:
+  selection: failed
+  count: 5
+  within: 10m
+  by: [src_ip]
+tests:
+  - events:
+      - {kind: sshd, action: login_failure, user: bob, src_ip: 203.0.113.9, _repeat: 5}
+      - {kind: sshd, action: login_success, user: bob, src_ip: 203.0.113.9}
+  - name: success from a different address is not linked
+    fires: 0
+    events:
+      - {kind: sshd, action: login_failure, user: bob, src_ip: 203.0.113.9, _repeat: 5}
+      - {kind: sshd, action: login_success, user: bob, src_ip: 198.51.100.4}

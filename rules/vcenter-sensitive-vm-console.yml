@@ -1,0 +1,23 @@
+id: vcenter-sensitive-vm-console
+title: Console opened on a sensitive VM
+description: >
+  A remote console ticket was issued for a VM named in crown.sensitive_vms. The console is
+  keyboard and screen access that bypasses SSH, its keys and its logs, which makes it the
+  way in when everything on the network side is watched.
+severity: medium
+risk: 30
+techniques:
+  - {id: T1021, tactic: lateral-movement}
+kind: stream
+detection:
+  console:
+    kind: vcenter
+    vcenter.event: console_open
+    vcenter.sensitive: "true"
+  condition: console
+tests:
+  - events:
+      - {kind: vcenter, action: console_open, host: vcenter, user: "VSPHERE.LOCAL\\alice", vcenter.vm: vault, vcenter.event: console_open, vcenter.sensitive: "true"}
+  - fires: 0
+    events:
+      - {kind: vcenter, action: console_open, host: vcenter, vcenter.vm: scratch, vcenter.event: console_open}

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>airgap-secops</title>
+<link rel="stylesheet" href="airgap-theme/theme.css">
+<link rel="stylesheet" href="app.css">
+<script src="airgap-theme/theme.js"></script>
+</head>
+<body>
+<div class="scan"></div>
+<div class="wrap">
+  <header class="header">
+    <div class="logo">
+      <svg width="34" height="34" viewBox="0 0 34 34" fill="none" aria-hidden="true"><path d="M17 2 31 9v9c0 7.5-6 12.5-14 14C9 30.5 3 25.5 3 18V9z" stroke="var(--cyan)" stroke-width="1.6"/><path d="M11 17.5l4 4 8-9" stroke="var(--teal)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div><b>AIRGAP SECOPS</b><span id="crumb">SECURITY OPERATIONS</span></div>
+    </div>
+    <div class="spacer"></div>
+    <span class="pill" id="who" hidden></span>
+    <div class="btns">
+      <button class="ghost menu-btn" id="menu" aria-expanded="false" aria-controls="nav">Menu</button>
+      <button class="ghost" data-theme-toggle>Light theme</button>
+      <button class="ghost" id="logout">Sign out</button>
+    </div>
+  </header>
+  <div class="shell">
+    <nav id="nav" class="sidenav" aria-label="Pages"></nav>
+    <main id="view" tabindex="-1"></main>
+  </div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

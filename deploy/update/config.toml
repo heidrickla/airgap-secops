@@ -1,0 +1,67 @@
+# airgap-update configuration; deploy/update/install.sh puts it at
+# /etc/airgap-update/config.toml (root:root 0600). One per appliance.
+
+# The name this box has on the Updates page; the host name when empty.
+name = ""
+# server (the secops server), graylog or sensor.
+role = "sensor"
+state_dir = "/var/lib/airgap-update"
+
+[server]
+url = "https://10.0.10.61"
+# The homelab CA that signs the server's certificate.
+ca_file = "/etc/airgap-update/ca.pem"
+# The appliance token: the same value as updates.appliance_token_file on the server.
+token_file = "/etc/airgap-update/appliance.token"
+
+[release]
+# The release public key pinned at install. Bundles are always verified against it.
+public_key_file = "/etc/airgap-update/release.pub"
+
+[os]
+# OS patching from the Arch Linux Archive. Off until switched on: the archive and the news
+# feed are the only outside calls the helper makes.
+enabled = false
+archive_url = "https://archive.archlinux.org"
+# A file: path works too, for a copy of the feed dropped on the box.
+news_url = "https://archlinux.org/feeds/news/"
+probe = true
+# proxy = "http://proxy.example:3128"
+min_free_root_mb = 2048
+min_free_var_mb = 1024
+health_wait_secs = 180
+
+[window]
+# Reboots happen only inside this window (local time; the appliances keep UTC).
+start = "03:00"
+end = "05:00"
+utc_offset_minutes = 0
+stagger_minutes = 10
+
+[boot]
+entries_dir = "/boot/loader/entries"
+entry = "arch-hardened"
+kernel = "vmlinuz-linux-hardened"
+initramfs = "initramfs-linux-hardened.img"
+# Boots a new kernel gets before systemd-boot falls back to the previous one.
+tries = 2
+
+[sensor]
+binary = "/usr/local/bin/airgap-sensor"
+status_file = "/srv/airgap-sensor/status.json"
+health_minutes = 10
+
+[secops]
+config = "/etc/airgap-secops/config.toml"
+health_url = "https://127.0.0.1/api/updates/health"
+requests_dir = "/srv/airgap-secops/updates/requests"
+status_dir = "/srv/airgap-secops/updates/status"
+bundles_dir = "/srv/airgap-secops/updates/bundles"
+server_user = "airgap-secops"
+backups_dir = "/srv/airgap-secops/backups"
+# checkpoint_command = ["/usr/local/bin/airgap-secops", "--config", "/etc/airgap-secops/config.toml", "integrity", "checkpoint"]
+
+[graylog]
+url = "https://127.0.0.1"
+# ca_file = "/etc/airgap-update/graylog-ca.pem"
+# token_file = "/etc/airgap-update/graylog-read.token"

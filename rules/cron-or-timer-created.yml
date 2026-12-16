@@ -1,0 +1,33 @@
+id: cron-or-timer-created
+title: Cron job or systemd timer created
+description: >
+  A scheduled job was created or edited. Scheduled tasks are the simplest way for an
+  attacker to survive a reboot, so every new one should be something you recognise.
+severity: medium
+risk: 25
+techniques:
+  - {id: T1053.003, tactic: persistence}
+  - {id: T1053.006, tactic: persistence}
+kind: stream
+detection:
+  crontab:
+    process: crontab
+    message|re: "\\b(REPLACE|BEGIN EDIT|NEW)\\b"
+  timer:
+    message|re: "(?i)(Created symlink .*timers\\.target\\.wants|systemctl\\s+(enable|start)\\s+\\S+\\.timer)"
+  cron_file:
+    file.path|re: "^/etc/cron\\.(d|daily|hourly|weekly)/|^/var/spool/cron/"
+    action: [file_create, file_write, file_modify]
+  condition: crontab or timer or cron_file
+tests:
+  - events:
+      - {process: crontab, host: web1, user: bob, message: "(bob) REPLACE (bob)"}
+  - events:
+      - {process: systemctl, host: web1, message: "Created symlink /etc/systemd/system/timers.target.wants/backup.timer"}
+  - events:
+      - {action: file_create, host: web1, file.path: /etc/cron.d/update}
+  - events:
+      - {kind: edr.file, source: agent, action: file_modify, host: web1, file.path: /var/spool/cron/crontabs/bob}
+  - fires: 0
+    events:
+      - {process: crontab, host: web1, message: "(bob) LIST (bob)"}

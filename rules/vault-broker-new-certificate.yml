@@ -1,0 +1,24 @@
+id: vault-broker-new-certificate
+title: New client certificate at the vault broker
+description: >
+  A client certificate serial the broker has never seen made its first call. Certificates
+  are issued per session by the signer, so new ones are normal at a steady rate; one that
+  appears outside a session start, or from a signer nobody ran, is a minted identity reaching
+  for secrets. The serial and claimed session are on the event.
+severity: low
+risk: 15
+techniques:
+  - {id: T1078, tactic: initial-access}
+  - {id: T1555, tactic: credential-access}
+kind: stream
+detection:
+  first:
+    kind: vault-broker
+    crown.new_cert: "true"
+  condition: first
+tests:
+  - events:
+      - {kind: vault-broker, action: operation_start, host: vault, vault.cert: "31", vault.client: "cert:31", crown.new_cert: "true"}
+  - fires: 0
+    events:
+      - {kind: vault-broker, action: operation_start, host: vault, vault.cert: "9", vault.client: "cert:9"}

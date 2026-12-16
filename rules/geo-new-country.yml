@@ -1,0 +1,25 @@
+id: geo-new-country
+title: Host talks to a country it never reached before
+description: >
+  An internal host sent traffic to a country it had not reached during its learning period
+  (`geo.detect.new_country_learning_days`; tag `geo:new-country`, country in
+  `geo.new_country`). Malware calling home, a new tunnel or data leaving often show up as a
+  first contact with a new country. The tagging is off until `geo.detect.new_country = true`,
+  since CDNs and cloud services move between countries; switch it on once the hosts have a
+  baseline.
+severity: low
+risk: 15
+techniques:
+  - {id: T1071, tactic: command-and-control}
+  - {id: T1041, tactic: exfiltration}
+kind: stream
+detection:
+  new_country:
+    tags|contains: "geo:new-country"
+  condition: new_country
+tests:
+  - events:
+      - {kind: ndr.conn, src_ip: 10.0.0.5, dst_ip: 203.0.113.200, geo.new_country: AU, tags: ["geo:new-country"]}
+  - fires: 0
+    events:
+      - {kind: ndr.conn, src_ip: 10.0.0.5, dst_ip: 203.0.113.200, dst_geo.country_iso_code: AU}

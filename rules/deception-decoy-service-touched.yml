@@ -1,0 +1,28 @@
+id: deception-decoy-service-touched
+title: Decoy service touched
+description: >
+  Something connected to a decoy listener an agent runs: a fake SSH, web admin, telnet, FTP,
+  SMB, MySQL, Redis or plain TCP service that nothing legitimate uses or knows about. Any
+  connection is someone scanning or moving through the network, and a login attempt with a
+  user name means they are trying credentials. The source address is the host to look at;
+  password attempts are kept only as keyed hashes and lengths.
+severity: high
+risk: 60
+techniques:
+  - {id: T1046, tactic: discovery}
+  - {id: T1110, tactic: credential-access}
+kind: stream
+detection:
+  decoy:
+    kind: [deception.ssh, deception.http, deception.telnet, deception.ftp, deception.smb, deception.mysql, deception.redis, deception.tcp]
+  condition: decoy
+tests:
+  - events:
+      - {kind: deception.ssh, source: agent, host: nas01, action: login_attempt, src_ip: 10.0.0.66, dst_ip: 10.0.0.5, deception.usernames: root, deception.attempts: 2}
+  - name: a port scan touching the plain TCP decoy counts too
+    events:
+      - {kind: deception.tcp, source: agent, host: nas01, action: probe, src_ip: 10.0.0.66, destination.port: 8443}
+  - name: honeytoken files have their own rule
+    fires: 0
+    events:
+      - {kind: deception.file, source: agent, host: nas01, action: file_open, file.path: /root/.aws/credentials}

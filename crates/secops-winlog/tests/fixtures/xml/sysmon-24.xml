@@ -1,0 +1,30 @@
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Sysmon" Guid="{5770385F-C22A-43E0-BF4C-06F5698FFBD9}" />
+    <EventID>24</EventID>
+    <Version>5</Version>
+    <Level>4</Level>
+    <Task>24</Task>
+    <Opcode>0</Opcode>
+    <Keywords>0x8000000000000000</Keywords>
+    <TimeCreated SystemTime="2026-12-15T09:17:10.0000000Z" />
+    <EventRecordID>1016</EventRecordID>
+    <Correlation />
+    <Execution ProcessID="3120" ThreadID="4400" />
+    <Channel>Microsoft-Windows-Sysmon/Operational</Channel>
+    <Computer>WS-FIN-07.corp.example</Computer>
+    <Security UserID="S-1-5-18" />
+  </System>
+  <EventData>
+    <Data Name="RuleName">-</Data>
+    <Data Name="UtcTime">2026-12-15 09:17:09.000</Data>
+    <Data Name="ProcessGuid">{8a7c5d1e-1f2b-6789-0a00-000000002f00}</Data>
+    <Data Name="ProcessId">6812</Data>
+    <Data Name="Image">C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe</Data>
+    <Data Name="Session">1</Data>
+    <Data Name="ClientInfo">user: CORP\alice</Data>
+    <Data Name="Hashes">SHA1=1111111111111111111111111111111111111111,MD5=22222222222222222222222222222222,SHA256=3333333333333333333333333333333333333333333333333333333333333333,IMPHASH=00000000000000000000000000000000</Data>
+    <Data Name="Archived">false</Data>
+    <Data Name="User">CORP\alice</Data>
+  </EventData>
+</Event>

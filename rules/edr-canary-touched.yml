@@ -1,0 +1,22 @@
+id: edr-canary-touched
+title: Canary file touched
+description: >
+  A decoy file that no real user or program has a reason to open was accessed. Canaries sit
+  where intruders and ransomware look, so a touch means something is searching the disk for
+  data and the process involved should be examined.
+severity: high
+risk: 50
+techniques:
+  - {id: T1083, tactic: discovery}
+kind: stream
+detection:
+  selection:
+    kind: edr.detection
+    detection.name: canary
+  condition: selection
+tests:
+  - events:
+      - {kind: edr.detection, source: agent, action: detection, host: web1, detection.name: canary, file.path: /srv/finance/passwords.xlsx}
+  - fires: 0
+    events:
+      - {kind: edr.detection, source: agent, action: detection, host: web1, detection.name: ransomware}

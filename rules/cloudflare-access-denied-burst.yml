@@ -1,0 +1,27 @@
+id: cloudflare-access-denied-burst
+title: Cloudflare Access denials for one user or address
+description: >
+  Cloudflare Access refused several requests from one address in a short time. Access is
+  the gate in front of the tunnel to Home Assistant and the other published services, so a
+  run of denials is someone working at the front door with the wrong identity.
+severity: medium
+risk: 30
+techniques:
+  - {id: T1110, tactic: credential-access}
+  - {id: T1133, tactic: initial-access}
+kind: stream
+detection:
+  denied:
+    kind: cloudflare
+    cloudflare.event: access_denied
+  condition: denied
+threshold:
+  count: 5
+  within: 15m
+  by: [src_ip]
+tests:
+  - events:
+      - {kind: cloudflare, action: login_failure, host: cloudflare, user: mallory@example.net, src_ip: 198.51.100.23, cloudflare.event: access_denied, _repeat: 5}
+  - fires: 0
+    events:
+      - {kind: cloudflare, action: login_failure, host: cloudflare, src_ip: 198.51.100.23, cloudflare.event: access_denied, _repeat: 4}

@@ -1,0 +1,72 @@
+[package]
+name = "secops-server"
+description = "The airgap-secops server: wires the crates together and serves the API and UI over TLS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "airgap-secops"
+path = "src/main.rs"
+
+[dependencies]
+secops-core.workspace = true
+secops-store.workspace = true
+secops-query.workspace = true
+secops-ingest.workspace = true
+secops-detect.workspace = true
+secops-intel.workspace = true
+secops-case.workspace = true
+secops-playbook.workspace = true
+secops-edr.workspace = true
+secops-integrity = { path = "../secops-integrity" }
+secops-hunt = { path = "../secops-hunt" }
+flate2.workspace = true
+secops-ndr.workspace = true
+secops-analyst = { path = "../secops-analyst" }
+futures-util = { version = "0.3", default-features = false }
+secops-contain.workspace = true
+secops-sigma.workspace = true
+secops-crown = { path = "../secops-crown" }
+secops-deceive.workspace = true
+secops-validate = { path = "../secops-validate" }
+secops-emulate = { path = "../secops-emulate" }
+secops-filter = { path = "../secops-filter" }
+secops-notify.workspace = true
+secops-geo.workspace = true
+secops-update = { path = "../secops-update", default-features = false }
+reqwest.workspace = true
+secops-winlog = { path = "../secops-winlog" }
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+toml.workspace = true
+anyhow.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+rusqlite.workspace = true
+uuid.workspace = true
+axum = { workspace = true, features = ["multipart"] }
+axum-server.workspace = true
+rustls.workspace = true
+rcgen.workspace = true
+argon2.workspace = true
+rand.workspace = true
+sha2.workspace = true
+hex.workspace = true
+base64.workspace = true
+subtle.workspace = true
+clap.workspace = true
+tower-http.workspace = true
+
+[dev-dependencies]
+secops-contain = { workspace = true, features = ["mock"] }
+tempfile.workspace = true
+tower.workspace = true
+http-body-util.workspace = true
+secops-agent = { path = "../secops-agent" }

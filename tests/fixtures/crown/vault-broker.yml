@@ -1,0 +1,55 @@
+# The vault broker's audit log (/var/log/vault-broker/audit.log) as the vault VM's
+# syslog-ng ships it, program vault-broker. Every value is invented.
+source: vault-broker
+cases:
+  - name: a session certificate runs a read operation
+    program: vault-broker
+    host: vault
+    message: '{"cert": 9, "claimed_session": "c-5d2f3a10-8b7e-4c61-9f0a-2a6e1c7d4b90", "event": "run", "op": "ha.entity.get", "params": ["entity"], "t": "2026-12-15T10:00:01Z", "tier": "read"}'
+    expect: {kind: vault-broker, action: operation_start, user: c-5d2f3a10-8b7e-4c61-9f0a-2a6e1c7d4b90, vault.client: "cert:9", vault.cert: "9", vault.op: ha.entity.get, vault.params: entity, vault.tier: read, crown.source: vault-broker}
+  - name: the same call finishes
+    program: vault-broker
+    host: vault
+    message: '{"cert": 9, "claimed_session": "c-5d2f3a10-8b7e-4c61-9f0a-2a6e1c7d4b90", "event": "done", "exit": 0, "op": "ha.entity.get", "t": "2026-12-15T10:00:12Z", "tier": "read"}'
+    expect: {action: operation_done, vault.exit: "0", vault.failed: null}
+  - name: the agent key runs its usual operation
+    program: vault-broker
+    host: vault
+    message: '{"event": "run", "op": "forge.version", "params": [], "t": "2026-12-15T10:05:00Z", "tier": "agent"}'
+    expect: {action: operation_start, user: "key:agent", vault.client: "key:agent", vault.cert: null}
+  - name: the agent key asks for an operation it never ran
+    program: vault-broker
+    host: vault
+    message: '{"event": "run", "op": "forge.token.mint", "params": ["repo", "scope"], "t": "2026-12-15T10:06:30Z", "tier": "agent"}'
+    expect: {crown.new_op: "true"}
+    fires: [vault-broker-new-operation]
+  - name: a certificate serial never seen before
+    program: vault-broker
+    host: vault
+    message: '{"cert": 31, "claimed_session": "x-thread-7f3a9c2e", "event": "run", "op": "ha.entity.get", "params": ["entity"], "t": "2026-12-15T10:10:00Z", "tier": "read"}'
+    expect: {crown.new_cert: "true", crown.new_op: null}
+    fires: [vault-broker-new-certificate]
+  - name: the new certificate reaches above its tier
+    program: vault-broker
+    host: vault
+    message: '{"cert": 31, "claimed_session": "x-thread-7f3a9c2e", "code": "tier", "event": "refused", "op": "vault.cert.revoke.serial", "params": ["serial"], "t": "2026-12-15T10:10:20Z", "tier": "read"}'
+    expect: {action: operation_refused, vault.code: tier, severity: medium}
+    fires: [vault-broker-tier-refused]
+  - name: and keeps probing for operations
+    program: vault-broker
+    host: vault
+    repeat: 4
+    message: '{"cert": 31, "claimed_session": "x-thread-7f3a9c2e", "code": "no-operation", "event": "refused", "t": "2026-12-15T10:11:00Z", "tier": "read"}'
+    expect: {action: operation_refused, vault.code: no-operation, vault.op: null}
+    fires: [vault-broker-refused-burst]
+  - name: an elevated root run in the middle of the night
+    program: vault-broker
+    host: vault
+    message: '{"event": "run", "op": "root.run", "params": ["script"], "t": "2026-12-16T03:12:44Z", "tier": "elevated"}'
+    expect: {crown.off_hours: "true", crown.local_hour: "03"}
+    fires: [vault-broker-off-hours]
+  - name: a malformed request refused before the catalogue
+    program: ""
+    host: vault
+    message: '{"code": "malformed", "event": "refused", "t": "2026-12-16T09:00:00Z", "tier": "agent"}'
+    expect: {kind: vault-broker, action: operation_refused, user: "key:agent"}

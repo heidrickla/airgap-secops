@@ -1,0 +1,32 @@
+id: audit-log-cleared
+title: Audit logging stopped or logs cleared
+description: >
+  The audit daemon was stopped, auditing was turned off, or system logs were wiped or
+  truncated. Removing the record of what happened is a standard step after a compromise, so
+  treat it as hostile until an administrator explains it.
+severity: critical
+risk: 60
+techniques:
+  - {id: T1562.001, tactic: defense-evasion}
+  - {id: T1070.002, tactic: defense-evasion}
+kind: stream
+detection:
+  keywords:
+    - stopped security auditing
+    - audit daemon is stopping
+    - "auditd.service: deactivated"
+    - audit_enabled=0
+    - auditctl -e 0
+    - journalctl --vacuum-time=1s
+    - truncate -s 0 /var/log
+    - shred /var/log
+    - rm -rf /var/log
+  condition: keywords
+tests:
+  - events:
+      - {process: systemd, host: web1, message: "Stopped Security Auditing Service."}
+  - events:
+      - {process: bash, host: web1, message: "truncate -s 0 /var/log/auth.log"}
+  - fires: 0
+    events:
+      - {process: systemd, host: web1, message: "Started Security Auditing Service."}

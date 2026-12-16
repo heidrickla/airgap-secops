@@ -1,0 +1,5 @@
+# The stock profile predates resolved's varlink socket and the disk-buffer
+# lock file.
+/run/systemd/resolve/io.systemd.Resolve rw,
+/var/lib/syslog-ng/ rw,
+/var/lib/syslog-ng/** rwk,

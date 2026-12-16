@@ -1,0 +1,35 @@
+#!/bin/sh
+# Forge audit hook: reports each ref update to syslog as a forge-audit line
+# (docs/CROWN.md, "Forge"), so airgap-secops sees force pushes, branch
+# deletions and who pushed. Gitea logs none of these itself.
+#
+# Install as a global hook: copy to <gitea data>/git/hooks/post-receive.d/
+# forge-audit (or a repository's hooks/post-receive.d/), mode 0755. It reads
+# the ref list git gives every post-receive hook and only ever writes to syslog;
+# it never refuses a push.
+#
+# Line: event=push repo=<owner/name> ref=<ref> old=<sha> new=<sha>
+#       forced=<true|false> deleted=<true|false> pusher=<user>
+
+zero=0000000000000000000000000000000000000000
+repo="${GITEA_REPO_USER_NAME:-unknown}/${GITEA_REPO_NAME:-$(basename "$PWD" .git)}"
+pusher="${GITEA_PUSHER_NAME:-${GL_USERNAME:-unknown}}"
+
+clean() {
+    # Keep the line parseable: no spaces, quotes or control characters.
+    printf '%s' "$1" | tr -c 'A-Za-z0-9._/@+-' '_'
+}
+
+while read -r old new ref; do
+    forced=false
+    deleted=false
+    if [ "$new" = "$zero" ]; then
+        deleted=true
+    elif [ "$old" != "$zero" ] && ! git merge-base --is-ancestor "$old" "$new" 2>/dev/null; then
+        # The old tip is not in the new history: the push rewrote it.
+        forced=true
+    fi
+    logger -t forge-audit -p auth.notice -- \
+        "event=push repo=$(clean "$repo") ref=$(clean "$ref") old=$(clean "$old") new=$(clean "$new") forced=$forced deleted=$deleted pusher=$(clean "$pusher")"
+done
+exit 0

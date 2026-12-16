@@ -1,0 +1,27 @@
+id: sudo-auth-failures
+title: Repeated sudo authentication failures
+description: >
+  A user failed sudo authentication several times in a few minutes. Someone at a shell is
+  trying to gain root with a password they may not know, or a stolen session is probing.
+severity: medium
+risk: 25
+techniques:
+  - {id: T1548.003, tactic: privilege-escalation}
+kind: stream
+detection:
+  failed:
+    kind: sudo
+    message|contains:
+      - authentication failure
+      - incorrect password
+  condition: failed
+threshold:
+  count: 3
+  within: 5m
+  by: [user, host]
+tests:
+  - events:
+      - {kind: sudo, user: bob, host: web1, message: "pam_unix(sudo:auth): authentication failure; user=bob", _repeat: 3}
+  - fires: 0
+    events:
+      - {kind: sudo, user: bob, host: web1, message: "bob : TTY=pts/0 ; USER=root ; COMMAND=/bin/ls", _repeat: 5}

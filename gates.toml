@@ -1,0 +1,15 @@
+[[gate]]
+name = "fmt"
+command = ["cargo", "fmt", "--check"]
+
+[[gate]]
+name = "clippy"
+command = ["nice", "-n", "19", "cargo", "clippy", "--locked", "--all-targets", "-j", "2", "--", "-D", "warnings"]
+
+[[gate]]
+name = "test"
+command = ["nice", "-n", "19", "cargo", "test", "--locked", "-j", "2"]
+
+[[gate]]
+name = "ui"
+command = ["node", "--test", "tests/ui/"]

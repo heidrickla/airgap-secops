@@ -1,0 +1,26 @@
+id: win-security-log-cleared
+title: Windows event log cleared
+description: >
+  The Security log was cleared (event 1102), or another event log was (System event 104).
+  Clearing the logs erases the record of logons, new processes and service installs, which is
+  what an intruder does after the work is done, so find out who cleared it and why before
+  trusting anything else this host reports.
+severity: critical
+risk: 70
+techniques:
+  - {id: T1070.001, tactic: defense-evasion}
+kind: stream
+detection:
+  cleared:
+    kind: edr.audit
+    action: log_cleared
+    host.os.type: windows
+  condition: cleared
+tests:
+  - events:
+      - {kind: edr.audit, source: agent, action: log_cleared, host: WS-FIN-07, host.os.type: windows, event.code: "1102", winlog.channel: Security, user: alice}
+  - events:
+      - {kind: edr.audit, source: http, action: log_cleared, host: WS-FIN-07, host.os.type: windows, event.code: "104", winlog.channel: System}
+  - fires: 0
+    events:
+      - {kind: edr.audit, source: agent, action: audit_policy_change, host: WS-FIN-07, host.os.type: windows, event.code: "4719"}

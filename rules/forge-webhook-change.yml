@@ -1,0 +1,23 @@
+id: forge-webhook-change
+title: Forge webhook added or changed
+description: >
+  A repository, organisation or system webhook was created, edited or removed. A webhook
+  posts every push, including its diff, to the URL it names, so a new one pointed outside
+  the estate is a quiet exfiltration channel for source code and the secrets that slip
+  into it.
+severity: medium
+risk: 30
+techniques:
+  - {id: T1567.004, tactic: exfiltration}
+kind: stream
+detection:
+  hook:
+    kind: forge
+    forge.event: webhook_change
+  condition: hook
+tests:
+  - events:
+      - {kind: forge, action: config_change, host: forge, user: alice, forge.event: webhook_change, url.path: /alice/site/settings/hooks/gitea/new}
+  - fires: 0
+    events:
+      - {kind: forge, host: forge, user: alice, forge.event: access, url.path: /alice/site/settings/hooks}

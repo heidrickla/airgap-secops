@@ -1,0 +1,23 @@
+id: user-added-admin-group
+title: User added to an administrative group
+description: >
+  An account was added to wheel, sudo or admin. This hands that account root-equivalent
+  rights, which is what an attacker does after creating or taking over an ordinary account.
+severity: high
+risk: 45
+techniques:
+  - {id: T1098, tactic: persistence}
+  - {id: T1548.003, tactic: privilege-escalation}
+kind: stream
+detection:
+  tool:
+    process: [usermod, gpasswd, useradd, adduser]
+  group:
+    message|re: "(?i)(add(ed)?|member|append|G=|groups?).*\\b(wheel|sudo|admin)\\b"
+  condition: tool and group
+tests:
+  - events:
+      - {process: gpasswd, host: web1, message: "user bob added by root to group wheel"}
+  - fires: 0
+    events:
+      - {process: usermod, host: web1, message: "change user 'bob' shell"}

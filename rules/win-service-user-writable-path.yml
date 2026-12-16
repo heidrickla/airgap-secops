@@ -1,0 +1,39 @@
+id: win-service-user-writable-path
+title: Service installed from a user-writable folder
+description: >
+  A new Windows service runs a program from a folder ordinary users can write to, such as a
+  profile, AppData, a Temp folder, Public or PerfLogs. Real software installs services under
+  Program Files or Windows; a service binary in a writable folder is how malware and remote
+  admin tools get SYSTEM rights and survive reboots.
+severity: high
+risk: 60
+techniques:
+  - {id: T1543.003, tactic: persistence}
+kind: stream
+detection:
+  install:
+    kind: edr.service
+    action: service_install
+  writable:
+    service.executable|contains:
+      - \Users\
+      - \AppData\
+      - \Temp\
+      - \Tmp\
+      - \PerfLogs\
+      - \Windows\Tasks\
+      - \Windows\Tracing\
+      - \ProgramData\
+      - \$Recycle.Bin\
+  condition: install and writable
+tests:
+  - events:
+      - {kind: edr.service, source: agent, action: service_install, host: WS-FIN-07, service.name: UpdSvc, service.executable: "C:\\Users\\Public\\upd.exe -svc"}
+  - events:
+      - {kind: edr.service, source: http, action: service_install, host: WS-FIN-07, service.name: x, service.executable: "%SystemRoot%\\Temp\\psexesvc.exe"}
+  - fires: 0
+    events:
+      - {kind: edr.service, source: agent, action: service_install, host: WS-FIN-07, service.name: Sysmon64, service.executable: "C:\\Windows\\Sysmon64.exe"}
+  - fires: 0
+    events:
+      - {kind: edr.service, source: agent, action: service_install, host: WS-FIN-07, service.name: vendor, service.executable: "\"C:\\Program Files\\Vendor\\svc.exe\""}

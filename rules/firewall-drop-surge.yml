@@ -1,0 +1,27 @@
+id: firewall-drop-surge
+title: Firewall drop surge from one address
+description: >
+  One address had a very large number of packets dropped in a minute. This is either a
+  flood, a scan that the default-deny policy is absorbing, or a compromised internal host
+  trying to reach things it should not.
+severity: medium
+risk: 20
+techniques:
+  - {id: T1595, tactic: reconnaissance}
+  - {id: T1499, tactic: impact}
+kind: stream
+detection:
+  dropped:
+    kind: [nftables, iptables, unifi]
+    action: connection_blocked
+  condition: dropped
+threshold:
+  count: 100
+  within: 1m
+  by: [src_ip]
+tests:
+  - events:
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, _repeat: 100, _step: 0}
+  - fires: 0
+    events:
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, _repeat: 20}

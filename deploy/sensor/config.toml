@@ -1,0 +1,51 @@
+# airgap-sensor configuration. Install to /etc/airgap-sensor/config.toml.
+
+[sensor]
+# Interface to capture on: a SPAN or mirror port, or a bridge leg.
+interface = "eth1"
+# Or read a capture file once instead of an interface:
+# pcap_file = "/srv/airgap-sensor/import.pcap"
+snaplen = 65535
+# Promiscuous mode, for a mirror port that does not deliver to our MAC.
+promiscuous = true
+# Local networks: the local side of a flow picked up midstream is its originator.
+home_nets = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"]
+# Names the sensor on every event; the system hostname when empty.
+hostname = ""
+# Rolling pcap ring for flow extraction; comment out to keep no packets.
+ring_dir = "/srv/airgap-sensor/ring"
+ring_segment_mb = 64
+ring_total_mb = 2048
+# Flow timeouts in seconds (Zeek-like defaults).
+tcp_closed_timeout_secs = 60
+tcp_established_timeout_secs = 300
+udp_timeout_secs = 60
+active_timeout_secs = 1800
+max_flows = 262144
+
+# Noise cut at the source; the server's Noise page shows a filled-in section.
+# Security records (ndr.notice and the sensor's own ndr.sensor counts) are
+# always sent. Every list is empty by default.
+[sensor.filter]
+# Event kinds not sent, e.g. ["ndr.arp"]; a trailing * matches a prefix.
+skip_kinds = []
+ignore_hosts = []
+# Addresses or networks whose records are not sent.
+ignore_nets = []
+ignore_ports = []
+# Packets to capture, in pcap-filter syntax (applied in the packet loop),
+# e.g. "not arp and not udp port 5353". Empty captures everything.
+capture_filter = ""
+
+[soc]
+url = "https://secops.example"
+# The airgap-secops server's CA (its self-signed certificate works too); system roots when unset.
+ca_file = "/etc/airgap-sensor/ca.pem"
+# The server's ingest token (ingest.http_token_file on the server), mode 0640.
+token_file = "/etc/airgap-sensor/ingest.token"
+batch_events = 500
+batch_secs = 2
+# Events kept in memory while the server is unreachable.
+buffer_events = 200000
+# Rewritten after each accepted batch; airgap-update's post-flight reads it.
+status_file = "/srv/airgap-sensor/status.json"

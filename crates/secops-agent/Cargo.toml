@@ -1,0 +1,58 @@
+[package]
+name = "secops-agent"
+description = "airgap-agent: the Linux and Windows endpoint agent of airgap-secops"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "airgap-agent"
+path = "src/main.rs"
+
+[dependencies]
+secops-core.workspace = true
+secops-ndr.workspace = true
+secops-emulate = { path = "../secops-emulate" }
+secops-update = { path = "../secops-update", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+time.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+reqwest.workspace = true
+flate2.workspace = true
+sha2.workspace = true
+hex.workspace = true
+regex.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+libc.workspace = true
+yara-x.workspace = true
+ring.workspace = true
+base64.workspace = true
+secops-hunt = { path = "../secops-hunt" }
+secops-winlog = { path = "../secops-winlog" }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# The Windows agent's Win32 bindings; a Linux build never compiles them.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus",
+    "Win32_System_EventLog",
+    "Win32_System_IO",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }

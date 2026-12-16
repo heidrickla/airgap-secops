@@ -1,0 +1,41 @@
+id: endpoint-containment
+name: Endpoint containment
+description: On a high or critical endpoint alert, looks the host up in intel and assets, then asks an analyst to isolate it for 60 minutes through its airgap agent. Once approved it isolates the host, keeping the SOC channel open, collects a triage bundle and records both on the incident.
+enabled: true
+trigger:
+  type: alert
+  rule_ids: [edr-reverse-shell, edr-ransomware, edr-canary-touched, edr-yara-hit, edr-exec-from-tmp, edr-shell-from-network-service, edr-credential-file-read, shell-from-web-server]
+steps:
+  - id: context
+    kind: enrich
+    next: approve_isolation
+  - id: approve_isolation
+    kind: approve
+    prompt: 'Isolate {{entities.host.0}} for 60 minutes? Only the SOC server stays reachable; it releases itself afterwards.'
+    on_reject: declined_note
+    next: isolate
+  - id: isolate
+    kind: action
+    connector: agent
+    action: isolate_host
+    params:
+      host: '{{entities.host.0}}'
+      minutes: 60
+      incident: '{{incident.id}}'
+      author: 'playbook:{{run.playbook}}'
+    next: triage
+  - id: triage
+    kind: action
+    connector: agent
+    action: collect_triage
+    params:
+      host: '{{entities.host.0}}'
+      incident: '{{incident.id}}'
+      author: 'playbook:{{run.playbook}}'
+    next: contained_note
+  - id: contained_note
+    kind: note
+    text: 'Isolation of {{entities.host.0}} for 60 minutes and a triage bundle were queued on its agent ({{steps.context.hits}} intel hits on the entities). Release it from the Endpoints page once the host is clean.'
+  - id: declined_note
+    kind: note
+    text: 'An analyst declined to isolate {{entities.host.0}}.'

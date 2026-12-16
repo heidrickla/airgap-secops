@@ -1,0 +1,25 @@
+[package]
+name = "secops-integrity"
+description = "Tamper evidence: per-stream hash chains, signed checkpoints, off-box witnesses and verification"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+base64.workspace = true
+time.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+uuid.workspace = true
+# Already in the build through rustls; ed25519 signing without a new crate.
+ring = "0.17"
+
+[dev-dependencies]
+tempfile.workspace = true
+proptest.workspace = true

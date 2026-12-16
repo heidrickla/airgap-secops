@@ -1,0 +1,26 @@
+id: vault-read-outside-broker
+title: Password store read outside the broker
+description: >
+  Someone signed in to Vaultwarden, the store behind the vault broker, with an account the
+  broker does not use or from an address other than the vault VM itself. Every legitimate
+  secret read goes through the broker's audited operations, so a direct login is either an
+  operator at the web vault or someone who found a way to the secrets without leaving a
+  broker record.
+severity: critical
+risk: 70
+techniques:
+  - {id: T1555, tactic: credential-access}
+kind: stream
+detection:
+  direct:
+    kind: vaultwarden
+    action: login_success
+    vault.via_broker: "false"
+  condition: direct
+tests:
+  - events:
+      - {kind: vaultwarden, action: login_success, host: vault, user: alice@example.com, src_ip: 127.0.0.1, vault.via_broker: "false"}
+  - name: the broker's own login stays quiet
+    fires: 0
+    events:
+      - {kind: vaultwarden, action: login_success, host: vault, user: broker@example.com, src_ip: 127.0.0.1, vault.via_broker: "true"}

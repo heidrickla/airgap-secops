@@ -1,0 +1,23 @@
+id: forge-admin-change
+title: Forge site administration changed
+description: >
+  A change was made through the forge's site administration: users created, promoted or
+  edited, authentication sources, organisations or site settings. Admin rights on the forge
+  reach every repository and runner, so any admin change should match planned work.
+severity: high
+risk: 45
+techniques:
+  - {id: T1098, tactic: persistence}
+  - {id: T1078.003, tactic: persistence}
+kind: stream
+detection:
+  admin:
+    kind: forge
+    forge.event: admin_change
+  condition: admin
+tests:
+  - events:
+      - {kind: forge, action: config_change, host: forge, user: alice, src_ip: 10.0.0.9, forge.event: admin_change, url.path: /-/admin/users/7/edit}
+  - fires: 0
+    events:
+      - {kind: forge, host: forge, user: alice, forge.event: access, url.path: /-/admin/users}

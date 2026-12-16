@@ -1,0 +1,28 @@
+id: forge-repo-exposure
+title: Repository visibility, settings or collaborators changed
+description: >
+  A repository's visibility was changed, or its settings or collaborators were edited. Making
+  a private repository public or adding an outside collaborator exposes code and any secret
+  committed to it; the hook reports visibility changes outright, and a settings change may be
+  one, so check which it was.
+severity: high
+risk: 35
+techniques:
+  - {id: T1213.003, tactic: collection}
+kind: stream
+detection:
+  visibility:
+    kind: forge
+    forge.event: visibility_change
+  settings:
+    kind: forge
+    forge.event: [repo_settings_change, collaborator_change]
+  condition: visibility or settings
+tests:
+  - events:
+      - {kind: forge, action: config_change, host: forge, user: alice, forge.event: visibility_change, forge.repo: alice/vault-notes, forge.private: "false"}
+  - events:
+      - {kind: forge, action: config_change, host: forge, user: alice, forge.event: collaborator_change, forge.repo: alice/site}
+  - fires: 0
+    events:
+      - {kind: forge, host: forge, user: alice, forge.event: access, forge.repo: alice/site}

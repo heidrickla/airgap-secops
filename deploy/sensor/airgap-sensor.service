@@ -1,0 +1,43 @@
+[Unit]
+Description=airgap-sensor passive network sensor for airgap-secops
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=airgap-sensor
+Group=airgap-sensor
+ExecStart=/usr/local/bin/airgap-sensor run --config /etc/airgap-sensor/config.toml
+WorkingDirectory=/srv/airgap-sensor
+Restart=on-failure
+RestartSec=5
+# Raw packet capture and promiscuous mode, nothing else.
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictAddressFamilies=AF_PACKET AF_NETLINK AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+ReadWritePaths=/srv/airgap-sensor
+ReadOnlyPaths=/etc/airgap-sensor
+UMask=0027
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

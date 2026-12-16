@@ -1,0 +1,24 @@
+[package]
+name = "secops-edr"
+description = "Endpoint fleet for airgap-secops: enrollment, agent auth, commands, policies, process storyline and XDR correlation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+secops-core.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+uuid.workspace = true
+rand.workspace = true
+sha2.workspace = true
+hex.workspace = true
+subtle.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+secops-winlog = { path = "../secops-winlog" }

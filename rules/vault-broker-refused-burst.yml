@@ -1,0 +1,30 @@
+id: vault-broker-refused-burst
+title: Burst of refused broker requests
+description: >
+  The vault broker refused several requests from one client in a few minutes: operations
+  that do not exist, a tier the key does not have, parameters outside their patterns. Agents
+  get one wrong now and then; a run of refusals is someone probing what the broker will hand
+  out, often with a stolen key or certificate.
+severity: high
+risk: 45
+techniques:
+  - {id: T1555, tactic: credential-access}
+  - {id: T1552, tactic: credential-access}
+kind: stream
+detection:
+  refused:
+    kind: vault-broker
+    action: operation_refused
+  condition: refused
+threshold:
+  count: 5
+  within: 10m
+  by: [vault.client]
+tests:
+  - events:
+      - {kind: vault-broker, action: operation_refused, host: vault, vault.client: "cert:14", vault.code: no-operation, _repeat: 5}
+  - name: refusals spread over clients stay quiet
+    fires: 0
+    events:
+      - {kind: vault-broker, action: operation_refused, host: vault, vault.client: "cert:14", vault.code: tier, _repeat: 3}
+      - {kind: vault-broker, action: operation_refused, host: vault, vault.client: "key:read", vault.code: tier, _repeat: 3}

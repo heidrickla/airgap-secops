@@ -1,0 +1,29 @@
+id: ndr-suricata-alert-high
+title: Suricata high severity alert
+description: >
+  The network sensor's Suricata engine raised a priority 1 alert, the class it keeps for
+  exploit attempts, command and control traffic and malware callbacks. Traffic like this on
+  the wire means an attack reached the network or a compromised host is calling out, even
+  when the signature only logged it.
+severity: high
+risk: 40
+techniques:
+  - {id: T1190, tactic: initial-access}
+  - {id: T1071, tactic: command-and-control}
+kind: stream
+detection:
+  alert:
+    kind: suricata.alert
+    ids.severity: "1"
+  condition: alert
+tests:
+  - events:
+      - {kind: suricata.alert, action: ids_alert, ids.severity: 1, ids.signature: "ET MALWARE Win32 CnC", src_ip: 10.0.0.5, dst_ip: 203.0.113.7}
+  - name: a medium severity alert is another rule's
+    fires: 0
+    events:
+      - {kind: suricata.alert, action: ids_alert, ids.severity: 2, ids.signature: "ET SCAN Nmap", src_ip: 10.0.0.5}
+  - name: other Suricata records are not alerts
+    fires: 0
+    events:
+      - {kind: suricata.dns, ids.severity: 1, src_ip: 10.0.0.5}

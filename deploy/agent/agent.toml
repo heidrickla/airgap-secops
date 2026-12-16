@@ -1,0 +1,43 @@
+# airgap-agent configuration. Installed as /etc/airgap-agent/agent.toml, root only.
+
+# The airgap-secops server. HTTPS only; the agent refuses anything else.
+server_url = "https://secops.example:8443"
+
+# The certificate the server's TLS certificate must chain to. With this set the
+# system's public roots are not trusted for the server connection.
+ca_file = "/etc/airgap-agent/ca.pem"
+
+# The one-time enrollment token an admin created under Endpoints. It is read
+# only while the agent has no identity yet, and removed after enrollment.
+enroll_token_file = "/etc/airgap-agent/enroll.token"
+
+# Identity, event buffer, quarantine and journal cursor. Root only.
+state_dir = "/var/lib/airgap-agent"
+
+# Events kept on disk while the server is unreachable. When full, the oldest
+# are dropped and the count is reported in the next heartbeat.
+buffer_max_bytes = 268435456
+
+# hostname = "web1"    # defaults to the kernel's host name
+
+# The network sensor module (secops-ndr), for a sensor VM on a mirror port: it
+# captures the interface, ships ndr.* events over the agent channel and keeps a
+# packet ring that the server's flow page downloads from. The keys are those of
+# airgap-sensor's [sensor] section; the policy's sensor section may supply
+# home_nets, sizes and timeouts that this file leaves out. Capture needs the
+# systemd drop-in deploy/agent/sensor.conf (CAP_NET_RAW and AF_PACKET).
+[sensor]
+enabled = false
+# interface = "eth1"
+# promiscuous = true
+# home_nets = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"]
+# ring_dir = "/var/lib/airgap-agent/sensor/ring"   # the default
+# ring_total_mb = 2048
+
+# Self-update from the server's signed releases (deploy/update/README.md). Only releases
+# signed by the key pinned here at install are taken; a new version that does not check in
+# within health_minutes, or keeps crashing, is put back by itself.
+[update]
+enabled = true
+public_key_file = "/etc/airgap-agent/release.pub"
+health_minutes = 10

@@ -1,0 +1,24 @@
+id: vault-broker-tier-refused
+title: Broker request above the key's tier
+description: >
+  A client asked the vault broker for an operation its key or certificate is not allowed,
+  or passed forced-command arguments that are not a certificate's. Agents are written
+  against the catalogue, so reaching for a higher tier is rarely a typo; it is someone
+  testing whether a read key can do agent or elevated work.
+severity: medium
+risk: 25
+techniques:
+  - {id: T1555, tactic: credential-access}
+kind: stream
+detection:
+  tier:
+    kind: vault-broker
+    action: operation_refused
+    vault.code: [tier, argv]
+  condition: tier
+tests:
+  - events:
+      - {kind: vault-broker, action: operation_refused, host: vault, vault.client: "key:read", vault.code: tier, vault.op: vault.cert.revoke.serial}
+  - fires: 0
+    events:
+      - {kind: vault-broker, action: operation_refused, host: vault, vault.client: "key:read", vault.code: parameter}

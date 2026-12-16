@@ -1,0 +1,35 @@
+id: risk-threshold-escalation
+name: Risk threshold escalation
+description: A user or host crossed the risk threshold. Pulls its recent activity, raises the incident to critical, assigns it and notifies.
+enabled: true
+trigger:
+  type: alert
+  rule_ids: [rba.threshold]
+steps:
+  - id: activity
+    kind: query
+    query: 'host="{{entities.host.0}}" OR user="{{entities.user.0}}" | stats count by host, user, kind, action | sort -count | head 20'
+    range: -24h
+    next: weight
+  - id: weight
+    kind: script
+    script: |
+      let total = 0;
+      for row in steps.activity.rows { total += row.count; }
+      #{ events: total, groups: steps.activity.count }
+    next: raise
+  - id: raise
+    kind: set
+    severity: critical
+    status: triage
+    assignee: oncall
+    add_tags: [risk, escalated]
+    next: summary
+  - id: summary
+    kind: note
+    text: 'Risk threshold crossed. {{steps.weight.events}} events in {{steps.weight.groups}} activity groups over the last 24 hours.'
+    next: tell
+  - id: tell
+    kind: notify
+    connector: home-assistant
+    message: 'Risk threshold crossed, incident {{incident.number}}: {{incident.title}}'

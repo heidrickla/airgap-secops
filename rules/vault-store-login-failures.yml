@@ -1,0 +1,27 @@
+id: vault-store-login-failures
+title: Failed logins to the password store
+description: >
+  Several failed Vaultwarden logins or admin token attempts in a short time. The store holds
+  every machine credential the broker hands out, and it listens only on the vault VM, so
+  repeated failures mean someone on that box or tunnelled into it is guessing.
+severity: high
+risk: 50
+techniques:
+  - {id: T1110, tactic: credential-access}
+  - {id: T1555, tactic: credential-access}
+kind: stream
+detection:
+  failed:
+    kind: vaultwarden
+    action: login_failure
+  condition: failed
+threshold:
+  count: 3
+  within: 10m
+  by: [host]
+tests:
+  - events:
+      - {kind: vaultwarden, action: login_failure, host: vault, src_ip: 127.0.0.1, user: alice@example.com, _repeat: 3}
+  - fires: 0
+    events:
+      - {kind: vaultwarden, action: login_failure, host: vault, src_ip: 127.0.0.1, _repeat: 2}

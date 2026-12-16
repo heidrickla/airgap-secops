@@ -1,0 +1,80 @@
+id: win-sysmon-defender-tampering
+title: Sysmon or Defender tampered with
+description: >
+  Microsoft Defender protection was switched off or its settings were changed to let things
+  through, or Sysmon was stopped, unloaded, uninstalled or given a new configuration. Both are
+  the eyes this SOC relies on for Windows hosts, and blinding them is a common first step of an
+  intrusion, so confirm an administrator made the change.
+severity: high
+risk: 60
+techniques:
+  - {id: T1562.001, tactic: defense-evasion}
+kind: stream
+detection:
+  defender_off:
+    kind: edr.audit
+    action: [defender_disabled, defender_tamper_blocked]
+  defender_registry:
+    kind: edr.registry
+    action: registry_set
+    registry.path|contains: \Microsoft\Windows Defender\
+    registry.path|endswith:
+      - \DisableAntiSpyware
+      - \DisableAntiVirus
+      - \DisableRealtimeMonitoring
+      - \DisableBehaviorMonitoring
+      - \DisableIOAVProtection
+      - \DisableScriptScanning
+      - \TamperProtection
+  defender_cmdlet:
+    kind: edr.process
+    action: process_start
+    process.command_line|re: "(?i)set-mppreference\\b.*-(disable\\w+|exclusion\\w+)"
+  sysmon_stopped:
+    kind: edr.service
+    action: service_state
+    service.name|startswith: sysmon
+    service.state: stopped
+  sysmon_disabled:
+    kind: edr.service
+    action: service_start_type_change
+    service.name|startswith: sysmon
+    service.start_type: disabled
+  sysmon_stopped_itself:
+    kind: edr.winlog
+    action: sysmon_state
+    winlog.channel: Microsoft-Windows-Sysmon/Operational
+    winlog.event_data.State: Stopped
+  sysmon_config:
+    kind: edr.winlog
+    action: sysmon_config_change
+    winlog.channel: Microsoft-Windows-Sysmon/Operational
+  sysmon_unload:
+    kind: edr.process
+    action: process_start
+    process.command_line|re:
+      - "(?i)\\bfltmc(\\.exe)?\\s+(unload|detach)\\s+sysmon"
+      - "(?i)\\bsysmon(64)?(\\.exe)?\\s.*-u\\b"
+      - "(?i)\\b(sc|net)(\\.exe)?\\s+(stop|delete|config)\\s+sysmon"
+  condition: defender_off or defender_registry or defender_cmdlet or sysmon_stopped or sysmon_disabled or sysmon_stopped_itself or sysmon_config or sysmon_unload
+tests:
+  - events:
+      - {kind: edr.audit, source: agent, action: defender_disabled, host: WS-FIN-07, event.code: "5001"}
+  - events:
+      - {kind: edr.registry, source: agent, action: registry_set, host: WS-FIN-07, registry.path: "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection\\DisableRealtimeMonitoring", registry.data: "DWORD (0x00000001)"}
+  - events:
+      - {kind: edr.process, source: agent, action: process_start, host: WS-FIN-07, process.command_line: "powershell Set-MpPreference -DisableRealtimeMonitoring $true"}
+  - events:
+      - {kind: edr.service, source: agent, action: service_state, host: WS-FIN-07, service.name: Sysmon64, service.state: stopped}
+  - events:
+      - {kind: edr.process, source: agent, action: process_start, host: WS-FIN-07, process.command_line: "fltmc.exe unload SysmonDrv"}
+  - events:
+      - {kind: edr.winlog, source: agent, action: sysmon_state, host: WS-FIN-07, winlog.channel: Microsoft-Windows-Sysmon/Operational, winlog.event_data.State: Stopped}
+  - events:
+      - {kind: edr.winlog, source: agent, action: sysmon_config_change, host: WS-FIN-07, winlog.channel: Microsoft-Windows-Sysmon/Operational}
+  - fires: 0
+    events:
+      - {kind: edr.winlog, source: agent, action: sysmon_state, host: WS-FIN-07, winlog.channel: Microsoft-Windows-Sysmon/Operational, winlog.event_data.State: Started}
+  - fires: 0
+    events:
+      - {kind: edr.service, source: agent, action: service_state, host: WS-FIN-07, service.name: Sysmon64, service.state: running}

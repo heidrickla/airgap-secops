@@ -1,0 +1,28 @@
+id: ndr-suricata-alert-low
+title: Suricata low severity alert
+description: >
+  The network sensor's Suricata engine raised a priority 3 alert, usually reconnaissance
+  such as port sweeps and service probes. Each one is cheap noise on its own, but scanning
+  is how attackers find what to hit next, so the small risk it adds builds up per host.
+severity: low
+risk: 5
+techniques:
+  - {id: T1595, tactic: reconnaissance}
+  - {id: T1046, tactic: discovery}
+kind: stream
+detection:
+  alert:
+    kind: suricata.alert
+    ids.severity: "3"
+  condition: alert
+tests:
+  - events:
+      - {kind: suricata.alert, action: ids_alert, ids.severity: 3, ids.signature: "ET SCAN Possible Nmap User-Agent", src_ip: 203.0.113.50, dst_ip: 10.0.0.9}
+  - name: a medium severity alert is another rule's
+    fires: 0
+    events:
+      - {kind: suricata.alert, action: ids_alert, ids.severity: 2, src_ip: 203.0.113.50}
+  - name: other Suricata records are not alerts
+    fires: 0
+    events:
+      - {kind: suricata.flow, ids.severity: 3, src_ip: 203.0.113.50}

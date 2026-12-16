@@ -1,0 +1,56 @@
+id: win-lsass-access
+title: LSASS memory opened by an unusual process
+description: >
+  A process opened the Local Security Authority (lsass.exe) with rights to read its memory,
+  or started a thread inside it. LSASS holds the password hashes and Kerberos tickets of
+  everyone logged on, and reading it is how tools like Mimikatz steal credentials, so treat it
+  as credential theft unless the source is a known security product.
+severity: critical
+risk: 80
+techniques:
+  - {id: T1003.001, tactic: credential-access}
+kind: stream
+detection:
+  access:
+    kind: edr.process
+    action: [process_access, create_remote_thread]
+    target.process.executable|endswith: \lsass.exe
+  read_rights:
+    process_access.granted_access:
+      - "0x10"
+      - "0x1010"
+      - "0x1038"
+      - "0x1410"
+      - "0x1418"
+      - "0x1438"
+      - "0x143a"
+      - "0x1fffff"
+      - "0x1f0fff"
+      - "0x1f1fff"
+      - "0x1f2fff"
+      - "0x1f3fff"
+  thread:
+    action: create_remote_thread
+  system_source:
+    process.executable|endswith:
+      - \Windows\System32\wininit.exe
+      - \Windows\System32\csrss.exe
+      - \Windows\System32\services.exe
+      - \Windows\System32\lsass.exe
+      - \Windows\System32\wbem\WmiPrvSE.exe
+      - \Windows\System32\svchost.exe
+      - \MsMpEng.exe
+      - \MsSense.exe
+      - \airgap-agent.exe
+  condition: access and (read_rights or thread) and not system_source
+tests:
+  - events:
+      - {kind: edr.process, source: agent, action: process_access, host: WS-FIN-07, process.executable: "C:\\Users\\alice\\AppData\\Local\\Temp\\m.exe", target.process.executable: "C:\\Windows\\system32\\lsass.exe", process_access.granted_access: "0x1010"}
+  - events:
+      - {kind: edr.process, source: agent, action: create_remote_thread, host: WS-FIN-07, process.executable: "C:\\Windows\\System32\\rundll32.exe", target.process.executable: "C:\\Windows\\System32\\lsass.exe"}
+  - fires: 0
+    events:
+      - {kind: edr.process, source: agent, action: process_access, host: WS-FIN-07, process.executable: "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18\\MsMpEng.exe", target.process.executable: "C:\\Windows\\system32\\lsass.exe", process_access.granted_access: "0x1410"}
+  - fires: 0
+    events:
+      - {kind: edr.process, source: agent, action: process_access, host: WS-FIN-07, process.executable: "C:\\Users\\alice\\AppData\\Local\\Temp\\m.exe", target.process.executable: "C:\\Windows\\system32\\lsass.exe", process_access.granted_access: "0x1000"}

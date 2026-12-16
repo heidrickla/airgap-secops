@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.png binary
+# Windows event fixtures keep their CRLF bytes as captured.
+crates/secops-winlog/tests/fixtures/xml/*.xml -text

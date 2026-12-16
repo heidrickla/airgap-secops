@@ -1,0 +1,24 @@
+id: vcenter-host-ssh-enabled
+title: SSH, shell enabled or lockdown lifted on a host through vCenter
+description: >
+  vCenter recorded SSH or the ESXi Shell being switched on for a host, or lockdown mode being
+  lifted. These are off for a reason: ransomware crews enable them through vCenter to reach
+  every datastore, so the change should match maintenance someone planned.
+severity: high
+risk: 40
+techniques:
+  - {id: T1021.004, tactic: lateral-movement}
+  - {id: T1133, tactic: initial-access}
+  - {id: T1562.001, tactic: defense-evasion}
+kind: stream
+detection:
+  enabled:
+    kind: vcenter
+    vcenter.event: [host_ssh_enabled, host_shell_enabled, lockdown_disabled]
+  condition: enabled
+tests:
+  - events:
+      - {kind: vcenter, action: config_change, host: vcenter, vcenter.host: esxi1.example.com, vcenter.event: host_ssh_enabled}
+  - fires: 0
+    events:
+      - {kind: vcenter, action: config_change, host: vcenter, vcenter.host: esxi1.example.com, vcenter.event: lockdown_enabled}

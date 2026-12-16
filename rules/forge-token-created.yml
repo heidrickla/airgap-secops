@@ -1,0 +1,22 @@
+id: forge-token-created
+title: Forge access token or OAuth application created
+description: >
+  A personal access token or OAuth application was created on the forge. Tokens act as the
+  user over the API without a second factor and are easy to forget, which makes minting one
+  the quiet way to keep access to every repository after the session that made it ends.
+severity: high
+risk: 40
+techniques:
+  - {id: T1098.001, tactic: persistence}
+kind: stream
+detection:
+  minted:
+    kind: forge
+    forge.event: [token_created, oauth_app_change]
+  condition: minted
+tests:
+  - events:
+      - {kind: forge, action: config_change, host: forge, user: alice, src_ip: 10.0.0.9, forge.event: token_created}
+  - fires: 0
+    events:
+      - {kind: forge, action: config_change, host: forge, user: alice, forge.event: token_deleted}

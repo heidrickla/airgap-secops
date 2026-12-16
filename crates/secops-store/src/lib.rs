@@ -1,0 +1,451 @@
+//! secops-store: day-partitioned event storage with full-text search.
+//!
+//! Each UTC day is its own tantivy index under `<root>/YYYY-MM-DD/`, so a
+//! search touches only the days its time range overlaps and retention drops
+//! whole directories. Every document holds the event as JSON plus the indexed
+//! fields: the message as words, every other field as exact lowercase terms,
+//! and the time as a fast i64 (microseconds since the epoch).
+//!
+//! Appends become visible after [`Store::commit`]. Call it before dropping the
+//! store, or the last uncommitted appends are lost.
+
+mod filter;
+mod index;
+
+pub use filter::{CmpOp, Filter, glob_match, tokenize};
+
+use index::{Fields, TimeCollector, micros};
+use secops_core::{Event, TimeRange};
+use serde::{Serialize, Serializer};
+use std::collections::BTreeMap;
+use std::ops::Bound;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use tantivy::collector::{Count, TopDocs};
+use tantivy::query::{Query, RangeQuery};
+use tantivy::schema::Value;
+use tantivy::{
+    DocAddress, Index, IndexReader, IndexWriter, ReloadPolicy, Searcher, TantivyDocument, Term,
+};
+use time::macros::format_description;
+use time::{Date, Duration, OffsetDateTime, UtcOffset};
+
+/// Indexing memory for one day's writer. Writers exist only for days being
+/// appended to, so this bounds memory per active day.
+const WRITER_BUDGET: usize = 64 * 1024 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("index: {0}")]
+    Index(#[from] tantivy::TantivyError),
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("event json: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("{0} has an index with a different schema")]
+    Schema(PathBuf),
+}
+
+/// Size of one day partition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DayStats {
+    #[serde(serialize_with = "serialize_day")]
+    pub day: Date,
+    pub events: u64,
+    pub bytes: u64,
+}
+
+fn serialize_day<S: Serializer>(day: &Date, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&day_name(*day))
+}
+
+/// The directory name of a day: `YYYY-MM-DD`.
+pub fn day_name(day: Date) -> String {
+    day.format(format_description!("[year]-[month]-[day]"))
+        .expect("a date always formats")
+}
+
+fn parse_day(name: &str) -> Option<Date> {
+    Date::parse(name, format_description!("[year]-[month]-[day]")).ok()
+}
+
+fn utc_day(t: OffsetDateTime) -> Date {
+    t.to_offset(UtcOffset::UTC).date()
+}
+
+struct Partition {
+    index: Index,
+    reader: IndexReader,
+    writer: Mutex<Option<IndexWriter<TantivyDocument>>>,
+    /// Appended to since the last commit.
+    dirty: AtomicBool,
+}
+
+/// The event store. Cheap to share behind an `Arc`; every method takes `&self`.
+pub struct Store {
+    root: PathBuf,
+    retention_days: u32,
+    fields: Fields,
+    parts: Mutex<BTreeMap<Date, Arc<Partition>>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    // A panic elsewhere must not wedge the store; the data behind it is still sound.
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Store {
+    /// Opens or creates a store under `dir`. `retention_days` is how many UTC
+    /// days [`Store::apply_retention`] keeps, today included; 0 keeps everything.
+    /// Partitions open lazily, on first use.
+    pub fn open(dir: impl AsRef<Path>, retention_days: u32) -> Result<Store, StoreError> {
+        let root = dir.as_ref().to_path_buf();
+        std::fs::create_dir_all(&root)?;
+        Ok(Store {
+            root,
+            retention_days,
+            fields: Fields::new(),
+            parts: Mutex::new(BTreeMap::new()),
+        })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn retention_days(&self) -> u32 {
+        self.retention_days
+    }
+
+    /// Adds events to their days' partitions. They become searchable after
+    /// the next [`Store::commit`].
+    pub fn append(&self, events: &[Event]) -> Result<(), StoreError> {
+        let mut by_day: BTreeMap<Date, Vec<&Event>> = BTreeMap::new();
+        for e in events {
+            by_day.entry(utc_day(e.time)).or_default().push(e);
+        }
+        for (day, events) in by_day {
+            let part = self.partition(day, true)?.expect("created on demand");
+            let mut writer = lock(&part.writer);
+            if writer.is_none() {
+                *writer = Some(part.index.writer_with_num_threads(1, WRITER_BUDGET)?);
+            }
+            let w = writer.as_mut().expect("just set");
+            for e in events {
+                w.add_document(self.fields.to_doc(e)?)?;
+            }
+            part.dirty.store(true, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
+    /// Makes every append so far searchable. Writers of days that saw no
+    /// appends since the previous commit are closed to free their memory.
+    pub fn commit(&self) -> Result<(), StoreError> {
+        let parts: Vec<Arc<Partition>> = lock(&self.parts).values().cloned().collect();
+        for part in parts {
+            let mut writer = lock(&part.writer);
+            if part.dirty.swap(false, Ordering::SeqCst) {
+                if let Some(w) = writer.as_mut() {
+                    w.commit()?;
+                }
+                part.reader.reload()?;
+            } else {
+                *writer = None;
+            }
+        }
+        Ok(())
+    }
+
+    /// Events matching `filter` in `range` (from inclusive, to exclusive, so
+    /// back-to-back windows never count an event twice), newest first,
+    /// at most `limit`.
+    pub fn search(
+        &self,
+        filter: &Filter,
+        range: TimeRange,
+        limit: usize,
+    ) -> Result<Vec<Event>, StoreError> {
+        let mut out = Vec::new();
+        if limit == 0 {
+            return Ok(out);
+        }
+        let lowered = self.fields.lower(filter);
+        for day in self.days_in(range)?.into_iter().rev() {
+            let Some(part) = self.partition(day, false)? else {
+                continue;
+            };
+            let searcher = part.reader.searcher();
+            let query = lowered.within(self.time_query(range));
+            if lowered.exact {
+                // The collector sizes its buffer by the limit, so never ask for
+                // more than the partition holds.
+                let want = (limit - out.len()).min(searcher.num_docs() as usize).max(1);
+                let top = TopDocs::with_limit(want)
+                    .order_by_fast_field::<i64>("time", tantivy::Order::Desc);
+                for (_, addr) in searcher.search(&query, &top)? {
+                    out.push(self.load(&searcher, addr)?);
+                }
+            } else {
+                for addr in newest_first(&searcher, &*query)? {
+                    let e = self.load(&searcher, addr)?;
+                    if filter.matches(&e) {
+                        out.push(e);
+                        if out.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+            }
+            if out.len() >= limit {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Visits every matching event newest first until `visit` returns false.
+    /// Returns how many events were visited.
+    pub fn scan(
+        &self,
+        filter: &Filter,
+        range: TimeRange,
+        visit: &mut dyn FnMut(Event) -> bool,
+    ) -> Result<u64, StoreError> {
+        let lowered = self.fields.lower(filter);
+        let mut visited = 0;
+        for day in self.days_in(range)?.into_iter().rev() {
+            let Some(part) = self.partition(day, false)? else {
+                continue;
+            };
+            let searcher = part.reader.searcher();
+            let query = lowered.within(self.time_query(range));
+            for addr in newest_first(&searcher, &*query)? {
+                let e = self.load(&searcher, addr)?;
+                if lowered.exact || filter.matches(&e) {
+                    visited += 1;
+                    if !visit(e) {
+                        return Ok(visited);
+                    }
+                }
+            }
+        }
+        Ok(visited)
+    }
+
+    /// How many events match. Answered from the index alone when the filter
+    /// lowers exactly; otherwise candidates are checked one by one.
+    pub fn count(&self, filter: &Filter, range: TimeRange) -> Result<u64, StoreError> {
+        let lowered = self.fields.lower(filter);
+        if !lowered.exact {
+            return self.scan(filter, range, &mut |_| true);
+        }
+        let mut total = 0;
+        for day in self.days_in(range)? {
+            if let Some(part) = self.partition(day, false)? {
+                let query = lowered.within(self.time_query(range));
+                total += part.reader.searcher().search(&*query, &Count)? as u64;
+            }
+        }
+        Ok(total)
+    }
+
+    /// One event by id. Tries the day the id's UUIDv7 timestamp names first,
+    /// since ingest usually creates the id close to the event's time.
+    pub fn get(&self, id: uuid::Uuid) -> Result<Option<Event>, StoreError> {
+        let mut days = self.days()?;
+        days.reverse();
+        let hint = id
+            .get_timestamp()
+            .and_then(|ts| OffsetDateTime::from_unix_timestamp(ts.to_unix().0 as i64).ok())
+            .map(utc_day);
+        if let Some(h) = hint
+            && let Some(pos) = days.iter().position(|d| *d == h)
+        {
+            let d = days.remove(pos);
+            days.insert(0, d);
+        }
+        let query = self.fields.id_query(id);
+        for day in days {
+            let Some(part) = self.partition(day, false)? else {
+                continue;
+            };
+            let searcher = part.reader.searcher();
+            if let Some((_, addr)) = searcher.search(&query, &TimeCollector)?.first() {
+                return Ok(Some(self.load(&searcher, *addr)?));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Days that have a partition on disk, oldest first.
+    pub fn days(&self) -> Result<Vec<Date>, StoreError> {
+        let mut days = Vec::new();
+        for entry in std::fs::read_dir(&self.root)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir()
+                && let Some(day) = entry.file_name().to_str().and_then(parse_day)
+            {
+                days.push(day);
+            }
+        }
+        days.sort();
+        Ok(days)
+    }
+
+    /// Deletes every day older than the retention window ending on `now`'s
+    /// UTC day, and returns the days deleted.
+    pub fn apply_retention(&self, now: OffsetDateTime) -> Result<Vec<Date>, StoreError> {
+        if self.retention_days == 0 {
+            return Ok(Vec::new());
+        }
+        let oldest_kept = utc_day(now) - Duration::days(i64::from(self.retention_days) - 1);
+        let mut deleted = Vec::new();
+        for day in self.days()? {
+            if day >= oldest_kept {
+                continue;
+            }
+            // Close the partition first so no writer holds files we delete.
+            if let Some(part) = lock(&self.parts).remove(&day) {
+                *lock(&part.writer) = None;
+            }
+            std::fs::remove_dir_all(self.root.join(day_name(day)))?;
+            deleted.push(day);
+        }
+        Ok(deleted)
+    }
+
+    /// Committed events and bytes on disk per day, oldest first.
+    pub fn stats(&self) -> Result<Vec<DayStats>, StoreError> {
+        let mut out = Vec::new();
+        for day in self.days()? {
+            let Some(part) = self.partition(day, false)? else {
+                continue;
+            };
+            let mut bytes = 0;
+            for entry in std::fs::read_dir(self.root.join(day_name(day)))? {
+                let meta = entry?.metadata()?;
+                if meta.is_file() {
+                    bytes += meta.len();
+                }
+            }
+            out.push(DayStats {
+                day,
+                events: part.reader.searcher().num_docs(),
+                bytes,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Days whose partition is open in this process, oldest first. Lets
+    /// callers and tests see that a search stayed inside its days.
+    pub fn open_partitions(&self) -> Vec<Date> {
+        lock(&self.parts).keys().copied().collect()
+    }
+
+    /// Committed events in one day's partition; `None` when the day has none on disk.
+    pub fn day_count(&self, day: Date) -> Result<Option<u64>, StoreError> {
+        Ok(self
+            .partition(day, false)?
+            .map(|p| p.reader.searcher().num_docs()))
+    }
+
+    /// Visits the stored JSON of every committed event of one day, in no set
+    /// order, exactly as it was written. Returns false when the day has no partition.
+    pub fn day_documents(
+        &self,
+        day: Date,
+        visit: &mut dyn FnMut(&str),
+    ) -> Result<bool, StoreError> {
+        let Some(part) = self.partition(day, false)? else {
+            return Ok(false);
+        };
+        let searcher = part.reader.searcher();
+        let addrs = searcher.search(
+            &tantivy::query::AllQuery,
+            &tantivy::collector::DocSetCollector,
+        )?;
+        for addr in addrs {
+            let doc: TantivyDocument = searcher.doc(addr)?;
+            visit(
+                doc.get_first(self.fields.json())
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+            );
+        }
+        Ok(true)
+    }
+
+    fn days_in(&self, range: TimeRange) -> Result<Vec<Date>, StoreError> {
+        if range.from >= range.to {
+            return Ok(Vec::new());
+        }
+        let last_instant = range.to - Duration::nanoseconds(1);
+        let (first, last) = (utc_day(range.from), utc_day(last_instant));
+        Ok(self
+            .days()?
+            .into_iter()
+            .filter(|d| *d >= first && *d <= last)
+            .collect())
+    }
+
+    fn time_query(&self, range: TimeRange) -> Box<dyn Query> {
+        Box::new(RangeQuery::new(
+            Bound::Included(Term::from_field_i64(self.fields.time, micros(range.from))),
+            Bound::Excluded(Term::from_field_i64(self.fields.time, micros(range.to))),
+        ))
+    }
+
+    /// The day's partition, opening it if needed. Without `create`, a day
+    /// with no directory yields `None` and nothing is created.
+    fn partition(&self, day: Date, create: bool) -> Result<Option<Arc<Partition>>, StoreError> {
+        let mut parts = lock(&self.parts);
+        if let Some(p) = parts.get(&day) {
+            return Ok(Some(p.clone()));
+        }
+        let path = self.root.join(day_name(day));
+        let index = if path.join("meta.json").exists() {
+            let index = Index::open_in_dir(&path)?;
+            if index.schema() != self.fields.schema {
+                return Err(StoreError::Schema(path));
+            }
+            index
+        } else if create {
+            std::fs::create_dir_all(&path)?;
+            Index::create_in_dir(&path, self.fields.schema.clone())?
+        } else {
+            return Ok(None);
+        };
+        Fields::register_tokenizers(&index);
+        let reader = index
+            .reader_builder()
+            .reload_policy(ReloadPolicy::Manual)
+            .try_into()?;
+        let part = Arc::new(Partition {
+            index,
+            reader,
+            writer: Mutex::new(None),
+            dirty: AtomicBool::new(false),
+        });
+        parts.insert(day, part.clone());
+        Ok(Some(part))
+    }
+
+    fn load(&self, searcher: &Searcher, addr: DocAddress) -> Result<Event, StoreError> {
+        let doc: TantivyDocument = searcher.doc(addr)?;
+        let json = doc
+            .get_first(self.fields.json())
+            .and_then(|v| v.as_str())
+            .unwrap_or("{}");
+        Ok(serde_json::from_str(json)?)
+    }
+}
+
+/// Every match in one partition, newest first; ties go to the later write.
+fn newest_first(searcher: &Searcher, query: &dyn Query) -> Result<Vec<DocAddress>, StoreError> {
+    let mut hits = searcher.search(query, &TimeCollector)?;
+    hits.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(hits.into_iter().map(|(_, addr)| addr).collect())
+}

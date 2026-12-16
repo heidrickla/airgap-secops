@@ -1,0 +1,25 @@
+id: geo-hosting-asn
+title: Watched host connects to a hosting or VPN network
+description: >
+  A host that should only talk to known services (`geo.detect.hosting_watch`: cameras, IoT,
+  servers) opened a connection to an autonomous system on the hosting and VPN list
+  (`geo.detect.hosting_asns`, `hosting_orgs`; tag `geo:hosting-asn` with `geo.hosting.asn`
+  and `geo.hosting.org`). Attackers stage command and control and exfiltration on rented
+  servers and VPN exits. It fires on nothing until hosts are listed to watch.
+severity: medium
+risk: 25
+techniques:
+  - {id: T1071, tactic: command-and-control}
+  - {id: T1572, tactic: command-and-control}
+  - {id: T1041, tactic: exfiltration}
+kind: stream
+detection:
+  hosting:
+    tags|contains: "geo:hosting-asn"
+  condition: hosting
+tests:
+  - events:
+      - {kind: ndr.conn, src_ip: 10.0.9.4, dst_ip: 192.0.2.10, geo.hosting.asn: 64496, geo.hosting.org: Example Hosting SAS, tags: ["geo:hosting-asn"]}
+  - fires: 0
+    events:
+      - {kind: ndr.conn, src_ip: 10.0.9.4, dst_ip: 192.0.2.10}

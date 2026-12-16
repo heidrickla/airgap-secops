@@ -1,0 +1,23 @@
+[Unit]
+Description=MongoDB for Graylog
+
+[Container]
+ContainerName=mongodb
+# Run as the image's mongodb user from the start: the entrypoint's gosu step
+# spins at full CPU on this kernel and never execs mongod.
+User=999:999
+# MongoDB 8 vendors a TCMalloc that breaks on kernels 6.19 and newer
+# (SERVER-121912) and refuses to start; 7.0 is the newest line that runs here.
+Image=docker.io/library/mongo:7.0.50
+Network=graylog.network
+Volume=/srv/graylog/mongodb:/data/db:Z
+Volume=/srv/graylog/mongodb-config:/data/configdb:Z
+Ulimit=nofile=65536:65536
+NoNewPrivileges=true
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,27 @@
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Sysmon" Guid="{5770385F-C22A-43E0-BF4C-06F5698FFBD9}" />
+    <EventID>25</EventID>
+    <Version>5</Version>
+    <Level>4</Level>
+    <Task>25</Task>
+    <Opcode>0</Opcode>
+    <Keywords>0x8000000000000000</Keywords>
+    <TimeCreated SystemTime="2026-12-15T09:17:20.0000000Z" />
+    <EventRecordID>1017</EventRecordID>
+    <Correlation />
+    <Execution ProcessID="3120" ThreadID="4400" />
+    <Channel>Microsoft-Windows-Sysmon/Operational</Channel>
+    <Computer>WS-FIN-07.corp.example</Computer>
+    <Security UserID="S-1-5-18" />
+  </System>
+  <EventData>
+    <Data Name="RuleName">-</Data>
+    <Data Name="UtcTime">2026-12-15 09:17:19.000</Data>
+    <Data Name="ProcessGuid">{8a7c5d1e-2a2a-6789-0d00-000000002f00}</Data>
+    <Data Name="ProcessId">7004</Data>
+    <Data Name="Image">C:\Users\alice\AppData\Local\Temp\svchost.exe</Data>
+    <Data Name="Type">Image is replaced</Data>
+    <Data Name="User">CORP\alice</Data>
+  </EventData>
+</Event>

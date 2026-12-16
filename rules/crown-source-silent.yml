@@ -1,0 +1,24 @@
+id: crown-source-silent
+title: Crown-jewel log source went silent
+description: >
+  A crown-jewel source (the vault broker, the forge, vCenter, ESXi, Home Assistant,
+  Cloudflare or the Linux hosts) has sent nothing for longer than its expected interval.
+  Shipping breaks for dull reasons, but stopping the logs is also the first thing a careful
+  intruder does on the system they came for, and every rule for that source is blind until
+  it is back.
+severity: high
+risk: 35
+techniques:
+  - {id: T1562.006, tactic: defense-evasion}
+kind: stream
+detection:
+  silent:
+    kind: secops.source
+    action: source_silent
+  condition: silent
+tests:
+  - events:
+      - {kind: secops.source, source: airgap-secops, host: airgap-secops, action: source_silent, source.id: vault-broker}
+  - fires: 0
+    events:
+      - {kind: secops.source, source: airgap-secops, host: airgap-secops, action: source_resumed, source.id: vault-broker}

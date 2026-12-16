@@ -1,0 +1,41 @@
+# airgap-agent configuration for Windows. Installed as
+# C:\ProgramData\airgap-agent\agent.toml; install.ps1 limits that folder to
+# SYSTEM and Administrators. Paths are TOML literal strings ('...'), so
+# backslashes need no escaping.
+
+# The SOC server. HTTPS only; the agent refuses anything else.
+server_url = "https://secops.example:8443"
+
+# The certificate the server's TLS certificate must chain to. With this set
+# the Windows certificate store is not trusted for the SOC connection.
+ca_file = 'C:\ProgramData\airgap-agent\ca.pem'
+
+# The one-time enrollment token an admin created under Endpoints. It is read
+# only while the agent has no identity yet, and removed after enrollment.
+enroll_token_file = 'C:\ProgramData\airgap-agent\enroll.token'
+
+# Identity, event buffer, bookmarks, quarantine. SYSTEM and Administrators only.
+state_dir = 'C:\ProgramData\airgap-agent\state'
+
+# Events kept on disk while the server is unreachable. When full, the oldest
+# are dropped and the count is reported in the next heartbeat.
+buffer_max_bytes = 268435456
+
+# hostname = "WS-FIN-07"    # defaults to the computer's DNS name
+
+[windows]
+# Read existing events the first time a channel is collected. Off: the agent
+# starts with new events, so a first start does not send the whole log.
+backfill = false
+
+# The built-in channel list (Security, System, Sysmon, PowerShell, Defender,
+# Task Scheduler, WMI, BITS, Terminal Services, DNS client, Code Integrity,
+# AppLocker) suits most hosts. `channels = [...]` replaces it;
+# `extra_channels` adds to it; `disabled_channels` takes names out. A name
+# ending in `*` matches every channel with that prefix. `query` is an XPath
+# filter over the channel, `*` (the default) takes every event. An
+# `optional` channel may be missing on a host without an error.
+extra_channels = [
+  { name = "Application", query = "*[System[(EventID=1000 or EventID=1001 or EventID=11707 or EventID=11724)]]", optional = true },
+]
+# disabled_channels = ["Microsoft-Windows-Bits-Client/Operational"]

@@ -1,0 +1,12 @@
+[Unit]
+Description=airgap-update: run the secops server's queued requests
+After=network-online.target
+# The path unit can fire in bursts; never let the start limit leave this unit failed.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# Reads only regular files owned by the server's user, at most 4 KiB, of a fixed JSON shape;
+# nothing in a request is ever run as a command.
+ExecStart=/usr/local/sbin/airgap-update --config /etc/airgap-update/config.toml request
+TimeoutStartSec=2h

@@ -1,0 +1,22 @@
+id: linux-account-locked
+title: Linux account locked after failed logins
+description: >
+  pam_faillock locked an account after consecutive failed logins. The lock stops the
+  guessing for a while, but it proves someone was guessing at a real account on that host,
+  and a lockout of an administrator can also be the point, to keep them out during an attack.
+severity: medium
+risk: 30
+techniques:
+  - {id: T1110, tactic: credential-access}
+kind: stream
+detection:
+  locked:
+    kind: pam
+    action: account_locked
+  condition: locked
+tests:
+  - events:
+      - {kind: pam, action: account_locked, host: soc, user: socdev, pam.service: sshd}
+  - fires: 0
+    events:
+      - {kind: pam, action: login_failure, host: soc, user: socdev}

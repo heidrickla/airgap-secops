@@ -1,0 +1,25 @@
+id: validation-regression
+title: Validated detection stopped firing
+description: >
+  A detection that an earlier validation run proved working did not fire when the same
+  emulation test ran again on the same agent. Logging, the agent, a parser or the rule itself
+  has changed, or something on the host is suppressing telemetry, so the detection gap must be
+  found and closed before a real intrusion passes through it.
+severity: high
+risk: 40
+techniques:
+  - {id: T1562.001, tactic: defense-evasion}
+kind: stream
+detection:
+  selection:
+    kind: validation
+    action: regression
+    source: airgap-secops
+  condition: selection
+tests:
+  - events:
+      - {kind: validation, action: regression, source: airgap-secops, host: lab1, validation.rule_id: edr-reverse-shell, validation.test_id: reverse-shell-loopback}
+  - fires: 0
+    events:
+      - {kind: validation, action: regression, source: agent, host: lab1, validation.rule_id: edr-reverse-shell}
+      - {kind: validation, action: passed, source: airgap-secops, host: lab1}

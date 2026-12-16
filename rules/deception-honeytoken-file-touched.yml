@@ -1,0 +1,23 @@
+id: deception-honeytoken-file-touched
+title: Honeytoken file touched
+description: >
+  A fake credentials file the agent planted (AWS credentials, a .env with a database URL, an SSH
+  private key, a kubeconfig or a canary document) was opened, read, copied or changed. No person
+  or program has a reason to use it, so the process and the user behind the touch are searching
+  the disk for secrets.
+severity: high
+risk: 60
+techniques:
+  - {id: T1552, tactic: credential-access}
+  - {id: T1083, tactic: discovery}
+kind: stream
+detection:
+  touched:
+    kind: deception.file
+  condition: touched
+tests:
+  - events:
+      - {kind: deception.file, source: agent, host: web01, action: file_copy, process: cp, file.path: /root/.aws/credentials, deception.token_id: tok-1}
+  - fires: 0
+    events:
+      - {kind: edr.file, source: agent, host: web01, action: file_open, file.path: /root/.aws/credentials}

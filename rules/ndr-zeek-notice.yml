@@ -1,0 +1,24 @@
+id: ndr-zeek-notice
+title: Zeek notice
+description: >
+  Zeek wrote a notice, its own finding rather than a plain log line. Notices include port
+  and address scans, SSL certificate problems such as expired or self signed certificates,
+  and protocol misuse, so each one points at traffic worth a look on the host involved.
+severity: medium
+risk: 20
+techniques:
+  - {id: T1046, tactic: discovery}
+  - {id: T1071, tactic: command-and-control}
+kind: stream
+detection:
+  notice:
+    kind: zeek.notice
+  condition: notice
+tests:
+  - events:
+      - {kind: zeek.notice, notice.name: "Scan::Port_Scan", src_ip: 10.0.0.5, dst_ip: 10.0.0.9, message: "10.0.0.5 scanned at least 15 unique ports of host 10.0.0.9"}
+  - name: ordinary Zeek logs are not notices
+    fires: 0
+    events:
+      - {kind: zeek.conn, src_ip: 10.0.0.5, dst_ip: 10.0.0.9}
+      - {kind: zeek.ssl, src_ip: 10.0.0.5, dst_ip: 10.0.0.9}

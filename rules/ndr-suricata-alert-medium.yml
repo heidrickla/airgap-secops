@@ -1,0 +1,29 @@
+id: ndr-suricata-alert-medium
+title: Suricata medium severity alert
+description: >
+  The network sensor's Suricata engine raised a priority 2 alert, which covers suspicious
+  but not clearly hostile traffic such as probes, policy violations and odd protocol use.
+  One alert is a lead rather than proof, and it adds risk toward an incident when the same
+  host keeps showing up.
+severity: medium
+risk: 20
+techniques:
+  - {id: T1190, tactic: initial-access}
+  - {id: T1071, tactic: command-and-control}
+kind: stream
+detection:
+  alert:
+    kind: suricata.alert
+    ids.severity: "2"
+  condition: alert
+tests:
+  - events:
+      - {kind: suricata.alert, action: ids_alert, ids.severity: 2, ids.signature: "ET POLICY Suspicious inbound", src_ip: 10.0.0.5, dst_ip: 10.0.0.9}
+  - name: a high severity alert is another rule's
+    fires: 0
+    events:
+      - {kind: suricata.alert, action: ids_alert, ids.severity: 1, ids.signature: "ET EXPLOIT", src_ip: 10.0.0.5}
+  - name: other Suricata records are not alerts
+    fires: 0
+    events:
+      - {kind: suricata.tls, ids.severity: 2, src_ip: 10.0.0.5}

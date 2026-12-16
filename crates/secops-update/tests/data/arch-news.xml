@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+<!-- Test fixture in the shape of the Arch Linux news feed; the items are invented. -->
+<channel>
+<title>Arch Linux: Recent news updates</title>
+<link>https://archlinux.org/news/</link>
+<description>The latest and greatest news from the Arch Linux distribution.</description>
+<language>en-us</language>
+<lastBuildDate>Thu, 10 Dec 2026 09:00:00 +0000</lastBuildDate>
+<item>
+<title>Sample package split: action required before upgrading</title>
+<link>https://archlinux.org/news/sample-package-split-action-required/</link>
+<description>&lt;p&gt;The sample package was split in two. Remove the old one first.&lt;/p&gt;</description>
+<dc:creator xmlns:dc="http://purl.org/dc/elements/1.1/">Example Packager</dc:creator>
+<pubDate>Tue, 13 Oct 2026 10:00:00 +0000</pubDate>
+<guid isPermaLink="false">tag:archlinux.org,2026-10-13:/news/sample-package-split-action-required/</guid>
+</item>
+<item>
+<title>New mirror status page</title>
+<link>https://archlinux.org/news/new-mirror-status-page/</link>
+<description>&lt;p&gt;The mirror status page has a new look.&lt;/p&gt;</description>
+<pubDate>Mon, 30 Nov 2026 08:00:00 +0000</pubDate>
+<guid isPermaLink="false">tag:archlinux.org,2026-11-30:/news/new-mirror-status-page/</guid>
+</item>
+<item>
+<title>examplefs 3.0 upgrade requires manual intervention</title>
+<link>https://archlinux.org/news/examplefs-30-upgrade-requires-manual-intervention/</link>
+<description>&lt;p&gt;Run the conversion tool before rebooting.&lt;/p&gt;</description>
+<pubDate>Thu, 03 Dec 2026 12:30:00 +0000</pubDate>
+<guid isPermaLink="false">tag:archlinux.org,2026-12-03:/news/examplefs-30-upgrade-requires-manual-intervention/</guid>
+</item>
+<item>
+<title>Keyring refresh</title>
+<link>https://archlinux.org/news/keyring-refresh/</link>
+<description>&lt;p&gt;Nothing to do; the keyring updates first.&lt;/p&gt;</description>
+<pubDate>Thu, 10 Dec 2026 09:00:00 +0000</pubDate>
+<guid isPermaLink="false">tag:archlinux.org,2026-12-10:/news/keyring-refresh/</guid>
+</item>
+</channel>
+</rss>

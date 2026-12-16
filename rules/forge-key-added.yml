@@ -1,0 +1,25 @@
+id: forge-key-added
+title: SSH, GPG or deploy key added on the forge
+description: >
+  A key was added to a forge account or repository. An SSH or deploy key gives its holder
+  push access that survives a password change and never shows a login, and a GPG key lets
+  commits look verified, so a key nobody remembers adding is a persistent way into every
+  repository and the CI that deploys them.
+severity: high
+risk: 45
+techniques:
+  - {id: T1098.004, tactic: persistence}
+kind: stream
+detection:
+  added:
+    kind: forge
+    forge.event: [key_added, ssh_key_added, gpg_key_added, deploy_key_added]
+  condition: added
+tests:
+  - events:
+      - {kind: forge, action: config_change, host: forge, user: alice, src_ip: 10.0.0.9, forge.event: key_added}
+  - events:
+      - {kind: forge, action: config_change, host: forge, user: ci, src_ip: 10.0.0.9, forge.event: deploy_key_added, forge.repo: alice/site}
+  - fires: 0
+    events:
+      - {kind: forge, action: config_change, host: forge, user: alice, forge.event: key_removed}

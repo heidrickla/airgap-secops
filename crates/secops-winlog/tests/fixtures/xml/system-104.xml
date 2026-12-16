@@ -1,0 +1,26 @@
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Eventlog" Guid="{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}" />
+    <EventID>104</EventID>
+    <Version>0</Version>
+    <Level>4</Level>
+    <Task>104</Task>
+    <Opcode>0</Opcode>
+    <Keywords>0x8000000000000000</Keywords>
+    <TimeCreated SystemTime="2026-12-15T09:30:01.0000000Z" />
+    <EventRecordID>8802</EventRecordID>
+    <Correlation />
+    <Execution ProcessID="1340" ThreadID="1700" />
+    <Channel>System</Channel>
+    <Computer>WS-FIN-07.corp.example</Computer>
+    <Security UserID="S-1-5-21-1004336348-1177238915-682003330-500" />
+  </System>
+  <UserData>
+    <LogFileCleared xmlns="http://manifests.microsoft.com/win/2004/08/windows/eventlog">
+      <SubjectUserName>admin.bob</SubjectUserName>
+      <SubjectDomainName>CORP</SubjectDomainName>
+      <Channel>System</Channel>
+      <BackupPath></BackupPath>
+    </LogFileCleared>
+  </UserData>
+</Event>

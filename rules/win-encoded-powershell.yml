@@ -1,0 +1,33 @@
+id: win-encoded-powershell
+title: PowerShell started with an encoded command
+description: >
+  PowerShell was started with -EncodedCommand (or any abbreviation of it) and a Base64
+  argument. Administrators rarely need it, while droppers, macros and remote access tools use
+  it to hide what the script does from command line logging, so decode the argument and read
+  what it runs.
+severity: high
+risk: 50
+techniques:
+  - {id: T1059.001, tactic: execution}
+  - {id: T1027, tactic: defense-evasion}
+kind: stream
+detection:
+  powershell:
+    kind: edr.process
+    action: process_start
+    process.executable|endswith: [\powershell.exe, \pwsh.exe, \powershell_ise.exe]
+  powershell_pe:
+    kind: edr.process
+    action: process_start
+    process.pe.original_file_name: [PowerShell.EXE, pwsh.dll]
+  encoded:
+    process.command_line|re: "(?i)\\s[-/–](e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)\\s+['\"]?[a-z0-9+/=]{16,}"
+  condition: (powershell or powershell_pe) and encoded
+tests:
+  - events:
+      - {kind: edr.process, source: agent, action: process_start, host: WS-FIN-07, process.executable: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", process.command_line: "powershell.exe -NoProfile -WindowStyle Hidden -EncodedCommand SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQAIABOAGUAdAAuAFcAZQBiAEMAbABpAGUAbgB0ACkA"}
+  - events:
+      - {kind: edr.process, source: agent, action: process_start, host: WS-FIN-07, process.executable: "C:\\Users\\Public\\p.exe", process.pe.original_file_name: PowerShell.EXE, process.command_line: "p.exe -nop -enc JABjAD0ATgBlAHcALQBPAGIAagBlAGMAdAA="}
+  - fires: 0
+    events:
+      - {kind: edr.process, source: agent, action: process_start, host: WS-FIN-07, process.executable: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", process.command_line: "powershell.exe -ExecutionPolicy Bypass -File C:\\scripts\\backup.ps1"}

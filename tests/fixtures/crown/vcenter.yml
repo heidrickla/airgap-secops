@@ -1,0 +1,67 @@
+# vCenter events as the pull connector writes them (program vcenter-events), and one as
+# vpxd forwards it over syslog. Invented values.
+source: vcenter
+cases:
+  - name: the SOC's service account logs in
+    program: vcenter-events
+    host: vcenter.example
+    message: '{"type":"UserLoginSessionEvent","key":"88213","created":"2026-12-15T10:00:00.120Z","user":"VSPHERE.LOCAL\\svc-soc","ip":"10.0.10.61","message":"User VSPHERE.LOCAL\\svc-soc@10.0.10.61 logged in as VMware vim-java 1.0"}'
+    expect: {kind: vcenter, action: login_success, user: "VSPHERE.LOCAL\\svc-soc", src_ip: 10.0.10.61, vcenter.event: login, vcenter.key: "88213", crown.source: vcenter}
+  - name: the same account from a desktop
+    program: vcenter-events
+    host: vcenter.example
+    message: '{"type":"UserLoginSessionEvent","key":"88214","created":"2026-12-15T10:01:00.000Z","user":"VSPHERE.LOCAL\\svc-soc","ip":"10.0.10.15","message":"User VSPHERE.LOCAL\\svc-soc@10.0.10.15 logged in as VMware vSphere Client"}'
+    expect: {crown.new_address: "true"}
+    fires: [crown-login-new-address]
+  - name: guessing at the administrator account
+    program: vcenter-events
+    host: vcenter.example
+    repeat: 5
+    message: '{"type":"BadUsernameSessionEvent","key":"88220","created":"2026-12-15T10:02:00.000Z","user":"administrator@vsphere.local","ip":"10.0.0.66","message":"Cannot login administrator@vsphere.local@10.0.0.66"}'
+    expect: {action: login_failure, src_ip: 10.0.0.66}
+    fires: [vcenter-login-failure-burst]
+  - name: an admin permission granted at the root
+    program: vcenter-events
+    host: vcenter.example
+    message: '{"type":"PermissionAddedEvent","key":"88231","created":"2026-12-15T10:03:00.000Z","user":"VSPHERE.LOCAL\\Administrator","principal":"VSPHERE.LOCAL\\svc-backup","entity":"Datacenters","role":"Admin","message":"Permission created for VSPHERE.LOCAL\\svc-backup on Datacenters, role is Admin, propagation is Enabled"}'
+    expect: {vcenter.event: permission_change, vcenter.principal: "VSPHERE.LOCAL\\svc-backup", vcenter.role: Admin}
+    fires: [vcenter-permission-change]
+  - name: a snapshot of the vault VM
+    program: vcenter-events
+    host: vcenter.example
+    message: '{"type":"TaskEvent","key":"88240","created":"2026-12-15T10:04:00.000Z","user":"VSPHERE.LOCAL\\alice","vm":"vault","host":"esxi2.example.com","datacenter":"Home","task":"VirtualMachine.createSnapshot","message":"Task: Create virtual machine snapshot"}'
+    expect: {action: vm_snapshot, vcenter.vm: vault, vcenter.snapshot_op: createSnapshot, vcenter.sensitive: "true"}
+    fires: [vcenter-sensitive-vm-snapshot]
+  - name: the SOC VM powered off
+    program: vcenter-events
+    host: vcenter.example
+    message: '{"type":"VmPoweredOffEvent","key":"88245","created":"2026-12-15T10:05:00.000Z","user":"VSPHERE.LOCAL\\alice","vm":"soc","host":"esxi1.example.com","datacenter":"Home","message":"soc on esxi1.example.com in Home is powered off"}'
+    expect: {action: vm_power, vcenter.power: "off", vcenter.sensitive: "true"}
+    fires: [vcenter-sensitive-vm-power]
+  - name: and powered on again
+    program: vcenter-events
+    host: vcenter.example
+    message: '{"type":"VmPoweredOnEvent","key":"88246","created":"2026-12-15T10:06:00.000Z","user":"VSPHERE.LOCAL\\alice","vm":"soc","host":"esxi1.example.com","datacenter":"Home","message":"soc on esxi1.example.com in Home is powered on"}'
+    expect: {vcenter.power: "on"}
+  - name: a console opened on the vault VM
+    program: vcenter-events
+    host: vcenter.example
+    message: '{"type":"VmAcquiredMksTicketEvent","key":"88250","created":"2026-12-15T10:07:00.000Z","user":"VSPHERE.LOCAL\\alice","vm":"vault","host":"esxi2.example.com","datacenter":"Home","message":"Remote console to vault on esxi2.example.com in Home has been opened"}'
+    expect: {action: console_open}
+    fires: [vcenter-sensitive-vm-console]
+  - name: SSH switched on for a host
+    program: vcenter-events
+    host: vcenter.example
+    message: '{"type":"EventEx","key":"88260","created":"2026-12-15T10:08:00.000Z","host":"esxi1.example.com","datacenter":"Home","event_type_id":"esx.audit.ssh.enabled","message":"SSH access has been enabled."}'
+    expect: {vcenter.event: host_ssh_enabled, vcenter.host: esxi1.example.com}
+    fires: [vcenter-host-ssh-enabled]
+  - name: a snapshot of a scratch VM is nobody's business
+    program: vcenter-events
+    host: vcenter.example
+    message: '{"type":"TaskEvent","key":"88265","created":"2026-12-15T10:09:00.000Z","user":"VSPHERE.LOCAL\\alice","vm":"scratch-01","host":"esxi3.example.com","task":"VirtualMachine.createSnapshot","message":"Task: Create virtual machine snapshot"}'
+    expect: {action: vm_snapshot, vcenter.sensitive: null}
+  - name: a login as vpxd forwards it over syslog
+    program: vpxd
+    host: vcenter.example
+    message: 'Event [88270] [1-1] [2026-12-15T10:20:00.000Z] [vim.event.UserLoginSessionEvent] [info] [VSPHERE.LOCAL\alice] [Home] [88270] [User VSPHERE.LOCAL\alice@10.0.10.15 logged in as VMware vSphere Client]'
+    expect: {kind: vcenter, action: login_success, user: "VSPHERE.LOCAL\\alice", src_ip: 10.0.10.15, vcenter.datacenter: Home}

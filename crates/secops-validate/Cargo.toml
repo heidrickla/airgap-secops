@@ -1,0 +1,21 @@
+[package]
+name = "secops-validate"
+description = "Detection validation for airgap-secops: validation runs, alert matching, red-team engagement import, validated coverage and schedules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+secops-emulate = { path = "../secops-emulate" }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+uuid.workspace = true
+ipnet.workspace = true
+
+[dev-dependencies]
+secops-core.workspace = true
+secops-detect.workspace = true
+tempfile.workspace = true

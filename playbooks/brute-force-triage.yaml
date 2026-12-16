@@ -1,0 +1,83 @@
+id: brute-force-triage
+name: Brute force triage
+description: Counts the failed logins from the source address, checks it against threat intel and escalates when it is known bad or loud. Cutting the source off waits for an analyst; an outside address is blackholed at the UniFi gateway, an internal client is blocked.
+enabled: true
+trigger:
+  type: alert
+  rule_ids: [ssh-brute-force, ssh-password-spray, ssh-success-after-failures]
+steps:
+  - id: failures
+    kind: query
+    query: 'action=login_failure src_ip="{{entities.ip.0}}" | stats count, dc(user) as users by src_ip'
+    range: -1h
+    next: reputation
+  - id: reputation
+    kind: enrich
+    kinds: [ip]
+    next: assess
+  - id: assess
+    kind: condition
+    expr: steps.reputation.hits > 0 || (steps.failures.count > 0 && steps.failures.rows[0].count >= 50)
+    then: escalate
+    else: low_noise
+  - id: escalate
+    kind: set
+    severity: high
+    status: active
+    add_tags: [brute-force, escalated]
+    next: summary
+  - id: summary
+    kind: note
+    text: 'Source {{entities.ip.0}} made {{steps.failures.rows.0.count}} failed logins in the last hour across {{steps.failures.rows.0.users}} accounts; {{steps.reputation.hits}} intel hits.'
+    next: approve_block
+  - id: approve_block
+    kind: approve
+    prompt: 'Cut {{entities.ip.0}} off at the UniFi gateway? An outside address is blackholed for 4 hours; an internal client is blocked for 1 hour.'
+    on_reject: rejected_note
+    next: inside
+  - id: inside
+    kind: condition
+    expr: '"ip" in entities && internal_ip(entities.ip[0])'
+    then: block
+    else: blackhole
+  - id: blackhole
+    kind: action
+    connector: unifi
+    action: blackhole_address
+    params:
+      address: '{{entities.ip.0}}'
+      minutes: 240
+      incident: '{{incident.id}}'
+      run: '{{run.id}}'
+      author: 'playbook:{{run.playbook}}'
+      reason: 'Brute force, incident {{incident.number}}'
+    next: blackholed_note
+  - id: blackholed_note
+    kind: note
+    text: 'Blackholed {{entities.ip.0}} at the UniFi gateway for 4 hours; it is lifted automatically.'
+  - id: block
+    kind: action
+    connector: unifi
+    action: block_client
+    params:
+      ip: '{{entities.ip.0}}'
+      minutes: 60
+      incident: '{{incident.id}}'
+      run: '{{run.id}}'
+      author: 'playbook:{{run.playbook}}'
+      reason: 'Brute force, incident {{incident.number}}'
+    next: blocked_note
+  - id: blocked_note
+    kind: note
+    text: 'Blocked the internal client {{entities.ip.0}} at UniFi for 1 hour; it is lifted automatically.'
+  - id: rejected_note
+    kind: note
+    text: 'An analyst declined to block {{entities.ip.0}}.'
+  - id: low_noise
+    kind: set
+    status: triage
+    add_tags: [brute-force, low-volume]
+    next: low_noise_note
+  - id: low_noise_note
+    kind: note
+    text: 'Few failed logins and no intel match for {{entities.ip.0}}; left in triage for review.'

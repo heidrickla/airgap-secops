@@ -1,0 +1,22 @@
+id: ha-integration-added
+title: Home Assistant integration added while running
+description: >
+  An integration loaded after Home Assistant had started, which is what adding one looks
+  like. Integrations run code inside Home Assistant with access to every device and secret it
+  holds, so a new one, especially a custom component, deserves to be recognised.
+severity: medium
+risk: 25
+techniques:
+  - {id: T1505, tactic: persistence}
+kind: stream
+detection:
+  added:
+    kind: homeassistant
+    ha.event: integration_added
+  condition: added
+tests:
+  - events:
+      - {kind: homeassistant, action: config_change, host: ha, ha.event: integration_added, ha.integration: hacs}
+  - fires: 0
+    events:
+      - {kind: homeassistant, action: login_failure, host: ha, src_ip: 203.0.113.30}

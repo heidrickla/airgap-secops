@@ -1,0 +1,463 @@
+//! Risk-based alerting: alerts add risk to their entities, scores decay, and crossing the
+//! threshold raises one alert per entity per day listing what contributed.
+
+use rusqlite::{Connection, params};
+use secops_core::{Alert, Entity, Severity, Technique};
+use std::sync::{Mutex, PoisonError};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+pub const THRESHOLD_RULE_ID: &str = "rba.threshold";
+
+#[derive(Debug, Clone)]
+pub struct RbaConfig {
+    /// Score at which an entity raises the threshold alert.
+    pub threshold: f64,
+    pub half_life_hours: f64,
+    /// Findings older than this are ignored and pruned; their decayed value is negligible.
+    pub retention_days: i64,
+}
+
+impl Default for RbaConfig {
+    fn default() -> Self {
+        RbaConfig {
+            threshold: 100.0,
+            half_life_hours: 24.0,
+            retention_days: 7,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RbaError {
+    #[error("risk database: {0}")]
+    Db(#[from] rusqlite::Error),
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct EntityRisk {
+    pub entity: Entity,
+    pub score: f64,
+    pub findings: usize,
+}
+
+/// One alert's contribution to an entity.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Finding {
+    #[serde(with = "time::serde::rfc3339")]
+    pub time: OffsetDateTime,
+    pub rule_id: String,
+    pub title: String,
+    pub risk: u32,
+    /// What it still counts for now, after decay.
+    pub score: f64,
+    pub summary: String,
+    pub alert_id: Uuid,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct EntityDetail {
+    pub entity: Entity,
+    pub score: f64,
+    pub findings: Vec<Finding>,
+}
+
+pub fn init(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS risk_findings (
+            id INTEGER PRIMARY KEY,
+            entity TEXT NOT NULL,
+            time INTEGER NOT NULL,
+            rule_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            risk INTEGER NOT NULL,
+            alert_id TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            techniques TEXT NOT NULL,
+            event_ids TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS risk_findings_entity ON risk_findings (entity, time);
+        CREATE INDEX IF NOT EXISTS risk_findings_time ON risk_findings (time);
+        CREATE TABLE IF NOT EXISTS risk_alerted (
+            entity TEXT NOT NULL,
+            day TEXT NOT NULL,
+            PRIMARY KEY (entity, day)
+        );",
+    )
+}
+
+pub struct Rba {
+    conn: Mutex<Connection>,
+    cfg: RbaConfig,
+}
+
+struct Row {
+    time: i64,
+    rule_id: String,
+    title: String,
+    risk: u32,
+    alert_id: String,
+    summary: String,
+    techniques: String,
+    event_ids: String,
+}
+
+impl Rba {
+    /// Takes the connection (to `data/soc.db` or an in-memory database) and creates the tables.
+    pub fn new(conn: Connection, cfg: RbaConfig) -> Result<Rba, RbaError> {
+        init(&conn)?;
+        Ok(Rba {
+            conn: Mutex::new(conn),
+            cfg,
+        })
+    }
+
+    pub fn in_memory(cfg: RbaConfig) -> Result<Rba, RbaError> {
+        Rba::new(Connection::open_in_memory()?, cfg)
+    }
+
+    pub fn config(&self) -> &RbaConfig {
+        &self.cfg
+    }
+
+    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn decayed(&self, risk: u32, age_secs: i64) -> f64 {
+        let age = age_secs.max(0) as f64;
+        f64::from(risk) * 0.5_f64.powf(age / (self.cfg.half_life_hours * 3600.0))
+    }
+
+    fn load(conn: &Connection, entity: &str, since: i64) -> rusqlite::Result<Vec<Row>> {
+        let mut stmt = conn.prepare_cached(
+            "SELECT time, rule_id, title, risk, alert_id, summary, techniques, event_ids
+             FROM risk_findings WHERE entity = ?1 AND time >= ?2 ORDER BY time DESC",
+        )?;
+        stmt.query_map(params![entity, since], |r| {
+            Ok(Row {
+                time: r.get(0)?,
+                rule_id: r.get(1)?,
+                title: r.get(2)?,
+                risk: r.get(3)?,
+                alert_id: r.get(4)?,
+                summary: r.get(5)?,
+                techniques: r.get(6)?,
+                event_ids: r.get(7)?,
+            })
+        })?
+        .collect()
+    }
+
+    /// Adds the alert's risk to each of its entities. Returns a "Risk threshold exceeded"
+    /// alert for each entity that crossed the threshold and has not alerted today.
+    /// Alerts with no risk, and the threshold alerts themselves, add nothing.
+    pub fn record(&self, alert: &Alert) -> Result<Vec<Alert>, RbaError> {
+        if alert.risk == 0 || alert.rule_id == THRESHOLD_RULE_ID {
+            return Ok(Vec::new());
+        }
+        let conn = self.conn();
+        let t = alert.time.unix_timestamp();
+        let techniques = serde_json::to_string(&alert.techniques).unwrap_or_else(|_| "[]".into());
+        let event_ids = serde_json::to_string(&alert.event_ids).unwrap_or_else(|_| "[]".into());
+        for e in &alert.entities {
+            conn.execute(
+                "INSERT INTO risk_findings (entity, time, rule_id, title, risk, alert_id, summary, techniques, event_ids)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    e.to_string(),
+                    t,
+                    alert.rule_id,
+                    alert.title,
+                    alert.risk,
+                    alert.id.to_string(),
+                    alert.summary,
+                    techniques,
+                    event_ids
+                ],
+            )?;
+        }
+        let since = t - self.cfg.retention_days * 86_400;
+        let day = alert.time.date().to_string();
+        let mut raised = Vec::new();
+        for e in &alert.entities {
+            let key = e.to_string();
+            let rows = Self::load(&conn, &key, since)?;
+            let score: f64 = rows.iter().map(|r| self.decayed(r.risk, t - r.time)).sum();
+            if score < self.cfg.threshold {
+                continue;
+            }
+            let fresh = conn.execute(
+                "INSERT OR IGNORE INTO risk_alerted (entity, day) VALUES (?1, ?2)",
+                params![key, day],
+            )?;
+            if fresh == 1 {
+                raised.push(self.threshold_alert(e, score, &rows, t, alert.time));
+            }
+        }
+        Ok(raised)
+    }
+
+    fn threshold_alert(
+        &self,
+        entity: &Entity,
+        score: f64,
+        rows: &[Row],
+        now: i64,
+        time: OffsetDateTime,
+    ) -> Alert {
+        let mut ranked: Vec<(f64, &Row)> = rows
+            .iter()
+            .map(|r| (self.decayed(r.risk, now - r.time), r))
+            .collect();
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let listed: Vec<String> = ranked
+            .iter()
+            .take(10)
+            .map(|(_, r)| format!("{} (+{})", r.title, r.risk))
+            .collect();
+        let mut techniques: Vec<Technique> = rows
+            .iter()
+            .flat_map(|r| serde_json::from_str::<Vec<Technique>>(&r.techniques).unwrap_or_default())
+            .collect();
+        techniques.sort();
+        techniques.dedup();
+        let mut event_ids: Vec<Uuid> = ranked
+            .iter()
+            .flat_map(|(_, r)| serde_json::from_str::<Vec<Uuid>>(&r.event_ids).unwrap_or_default())
+            .take(50)
+            .collect();
+        event_ids.dedup();
+        Alert {
+            id: Uuid::now_v7(),
+            time,
+            rule_id: THRESHOLD_RULE_ID.to_owned(),
+            title: "Risk threshold exceeded".to_owned(),
+            severity: if score >= self.cfg.threshold * 2.0 {
+                Severity::Critical
+            } else {
+                Severity::High
+            },
+            risk: 0,
+            techniques,
+            entities: vec![entity.clone()],
+            event_ids,
+            summary: format!(
+                "{entity} reached a risk score of {:.0} (threshold {:.0}) from {} findings: {}",
+                score,
+                self.cfg.threshold,
+                rows.len(),
+                listed.join(", ")
+            ),
+            incident_id: None,
+        }
+    }
+
+    /// The entities with the highest current score, highest first.
+    pub fn top_entities(
+        &self,
+        limit: usize,
+        now: OffsetDateTime,
+    ) -> Result<Vec<EntityRisk>, RbaError> {
+        let conn = self.conn();
+        let t = now.unix_timestamp();
+        let since = t - self.cfg.retention_days * 86_400;
+        let mut stmt =
+            conn.prepare_cached("SELECT entity, risk, time FROM risk_findings WHERE time >= ?1")?;
+        let mut sums: std::collections::HashMap<String, (f64, usize)> =
+            std::collections::HashMap::new();
+        let rows = stmt.query_map(params![since], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, u32>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (entity, risk, time) = row?;
+            let s = sums.entry(entity).or_default();
+            s.0 += self.decayed(risk, t - time);
+            s.1 += 1;
+        }
+        let mut out: Vec<EntityRisk> = sums
+            .into_iter()
+            .filter(|(_, (score, _))| *score >= 1.0)
+            .filter_map(|(k, (score, findings))| {
+                Some(EntityRisk {
+                    entity: Entity::parse(&k)?,
+                    score,
+                    findings,
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            b.score
+                .total_cmp(&a.score)
+                .then_with(|| a.entity.cmp(&b.entity))
+        });
+        out.truncate(limit);
+        Ok(out)
+    }
+
+    /// One entity's score and findings, newest first. An unknown entity scores zero.
+    pub fn entity(&self, entity: &Entity, now: OffsetDateTime) -> Result<EntityDetail, RbaError> {
+        let conn = self.conn();
+        let t = now.unix_timestamp();
+        let rows = Self::load(
+            &conn,
+            &entity.to_string(),
+            t - self.cfg.retention_days * 86_400,
+        )?;
+        let findings: Vec<Finding> = rows
+            .into_iter()
+            .map(|r| Finding {
+                time: OffsetDateTime::from_unix_timestamp(r.time)
+                    .unwrap_or(OffsetDateTime::UNIX_EPOCH),
+                score: self.decayed(r.risk, t - r.time),
+                rule_id: r.rule_id,
+                title: r.title,
+                risk: r.risk,
+                summary: r.summary,
+                alert_id: Uuid::parse_str(&r.alert_id).unwrap_or_default(),
+            })
+            .collect();
+        Ok(EntityDetail {
+            entity: entity.clone(),
+            score: findings.iter().map(|f| f.score).sum(),
+            findings,
+        })
+    }
+
+    /// Drops findings past retention and old once-a-day markers. Returns findings removed.
+    pub fn prune(&self, now: OffsetDateTime) -> Result<usize, RbaError> {
+        let conn = self.conn();
+        let cutoff = now.unix_timestamp() - self.cfg.retention_days * 86_400;
+        let n = conn.execute("DELETE FROM risk_findings WHERE time < ?1", params![cutoff])?;
+        let day = (now - time::Duration::days(self.cfg.retention_days))
+            .date()
+            .to_string();
+        conn.execute("DELETE FROM risk_alerted WHERE day < ?1", params![day])?;
+        Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use secops_core::EntityKind;
+
+    fn t0() -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap()
+    }
+
+    fn alert(rule: &str, risk: u32, at: OffsetDateTime, user: &str) -> Alert {
+        Alert {
+            id: Uuid::now_v7(),
+            time: at,
+            rule_id: rule.into(),
+            title: format!("{rule} title"),
+            severity: Severity::Medium,
+            risk,
+            techniques: vec![Technique {
+                id: "T1110".into(),
+                tactic: "credential-access".into(),
+            }],
+            entities: vec![Entity::new(EntityKind::User, user)],
+            event_ids: vec![Uuid::now_v7()],
+            summary: "s".into(),
+            incident_id: None,
+        }
+    }
+
+    #[test]
+    fn crossing_the_threshold_raises_one_alert_per_entity_per_day() {
+        let rba = Rba::in_memory(RbaConfig::default()).unwrap();
+        assert!(rba.record(&alert("a", 40, t0(), "bob")).unwrap().is_empty());
+        assert!(rba.record(&alert("b", 40, t0(), "bob")).unwrap().is_empty());
+        let raised = rba.record(&alert("c", 40, t0(), "bob")).unwrap();
+        assert_eq!(raised.len(), 1);
+        let r = &raised[0];
+        assert_eq!(r.title, "Risk threshold exceeded");
+        assert_eq!(r.risk, 0);
+        assert!(r.summary.contains("a title") && r.summary.contains("c title"));
+        assert_eq!(r.techniques.len(), 1);
+        assert_eq!(r.entities, vec![Entity::new(EntityKind::User, "bob")]);
+        // More risk the same day: no second alert.
+        assert!(rba.record(&alert("d", 40, t0(), "bob")).unwrap().is_empty());
+        // The next day, still over the threshold, alerts again.
+        let next = t0() + time::Duration::days(1);
+        assert_eq!(rba.record(&alert("e", 90, next, "bob")).unwrap().len(), 1);
+        // Another entity is independent.
+        assert!(rba.record(&alert("a", 40, t0(), "amy")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn score_halves_every_24_hours() {
+        let rba = Rba::in_memory(RbaConfig::default()).unwrap();
+        rba.record(&alert("a", 80, t0(), "bob")).unwrap();
+        let bob = Entity::new(EntityKind::User, "bob");
+        let now = rba.entity(&bob, t0()).unwrap();
+        assert!((now.score - 80.0).abs() < 0.01);
+        let later = rba.entity(&bob, t0() + time::Duration::hours(24)).unwrap();
+        assert!((later.score - 40.0).abs() < 0.01);
+        assert_eq!(later.findings.len(), 1);
+        assert_eq!(later.findings[0].risk, 80);
+    }
+
+    #[test]
+    fn decay_keeps_old_findings_from_crossing() {
+        let rba = Rba::in_memory(RbaConfig::default()).unwrap();
+        rba.record(&alert("a", 80, t0(), "bob")).unwrap();
+        // 80 decayed by two days is 20, so +60 is only 80.
+        let later = t0() + time::Duration::days(2);
+        assert!(
+            rba.record(&alert("b", 60, later, "bob"))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn top_entities_are_ordered_and_limited() {
+        let rba = Rba::in_memory(RbaConfig::default()).unwrap();
+        rba.record(&alert("a", 30, t0(), "low")).unwrap();
+        rba.record(&alert("a", 70, t0(), "mid")).unwrap();
+        rba.record(&alert("a", 50, t0(), "mid")).unwrap();
+        rba.record(&alert("a", 10, t0(), "tiny")).unwrap();
+        let top = rba.top_entities(2, t0()).unwrap();
+        assert_eq!(top.len(), 2);
+        assert_eq!(top[0].entity.value, "mid");
+        assert_eq!(top[0].findings, 2);
+        assert_eq!(top[1].entity.value, "low");
+        assert!(
+            rba.entity(&Entity::new(EntityKind::User, "ghost"), t0())
+                .unwrap()
+                .findings
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn zero_risk_and_threshold_alerts_add_nothing_and_prune_removes_old_rows() {
+        let rba = Rba::in_memory(RbaConfig::default()).unwrap();
+        assert!(rba.record(&alert("a", 0, t0(), "bob")).unwrap().is_empty());
+        assert!(
+            rba.record(&alert(THRESHOLD_RULE_ID, 500, t0(), "bob"))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(rba.top_entities(5, t0()).unwrap().is_empty());
+        rba.record(&alert("a", 50, t0(), "bob")).unwrap();
+        assert_eq!(rba.prune(t0() + time::Duration::days(30)).unwrap(), 1);
+    }
+
+    #[test]
+    fn the_threshold_is_configurable() {
+        let rba = Rba::in_memory(RbaConfig {
+            threshold: 30.0,
+            ..RbaConfig::default()
+        })
+        .unwrap();
+        assert_eq!(rba.record(&alert("a", 40, t0(), "bob")).unwrap().len(), 1);
+    }
+}

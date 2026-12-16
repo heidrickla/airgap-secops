@@ -1,0 +1,41 @@
+{
+  "@timestamp": "2026-12-15T09:14:03.552Z",
+  "agent": {"type": "winlogbeat", "version": "8.17.0", "id": "5f8c1e0a-0000-4b4b-8c8c-0123456789ab", "name": "WS-FIN-07"},
+  "ecs": {"version": "8.0.0"},
+  "event": {"kind": "event", "code": "1", "provider": "Microsoft-Windows-Sysmon", "created": "2026-12-15T09:14:04.100Z", "action": "Process Create (rule: ProcessCreate)"},
+  "host": {"name": "WS-FIN-07.corp.example", "os": {"family": "windows"}},
+  "log": {"level": "information"},
+  "message": "Process Create:\nRuleName: -\nUtcTime: 2026-12-15 09:14:03.551\nImage: C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+  "winlog": {
+    "channel": "Microsoft-Windows-Sysmon/Operational",
+    "provider_name": "Microsoft-Windows-Sysmon",
+    "provider_guid": "{5770385F-C22A-43E0-BF4C-06F5698FFBD9}",
+    "computer_name": "WS-FIN-07.corp.example",
+    "event_id": "1",
+    "record_id": 1001,
+    "version": 5,
+    "task": "Process Create (rule: ProcessCreate)",
+    "opcode": "Info",
+    "api": "wineventlog",
+    "process": {"pid": 3120, "thread": {"id": 4400}},
+    "user": {"identifier": "S-1-5-18", "domain": "NT AUTHORITY", "name": "SYSTEM", "type": "User"},
+    "event_data": {
+      "RuleName": "-",
+      "UtcTime": "2026-12-15 09:14:03.551",
+      "ProcessGuid": "{8a7c5d1e-1f2b-6789-0a00-000000002f00}",
+      "ProcessId": "6812",
+      "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "OriginalFileName": "PowerShell.EXE",
+      "CommandLine": "powershell.exe -NoProfile -WindowStyle Hidden -EncodedCommand SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQAIABOAGUAdAAuAFcAZQBiAEMAbABpAGUAbgB0ACkA",
+      "CurrentDirectory": "C:\\Users\\alice\\Documents\\",
+      "User": "CORP\\alice",
+      "IntegrityLevel": "Medium",
+      "Hashes": "SHA256=DE96A6E69944335375DC1AC238336066889D9FFC7D73628EF4FE1B1B160AB32C,IMPHASH=741776AACCFC5B71FF59832DCDCACE0F",
+      "ParentProcessGuid": "{8a7c5d1e-1f00-6789-0900-000000002f00}",
+      "ParentProcessId": "5124",
+      "ParentImage": "C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE",
+      "ParentCommandLine": "\"C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE\" /n",
+      "ParentUser": "CORP\\alice"
+    }
+  }
+}

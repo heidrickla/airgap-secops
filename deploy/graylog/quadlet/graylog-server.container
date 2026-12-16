@@ -1,0 +1,47 @@
+[Unit]
+Description=Graylog server
+Requires=graylog-mongodb.service graylog-datanode.service
+After=graylog-mongodb.service graylog-datanode.service
+
+[Container]
+ContainerName=graylog
+HostName=graylog
+Image=docker.io/graylog/graylog:7.2.3
+Network=graylog.network
+# A fixed address. Syslog senders such as ESXi keep one UDP source port for
+# good, so their conntrack entry never expires; after a restart onto a new
+# address the old DNAT entry keeps sending every packet to the dead one.
+IP=10.99.0.10
+EnvironmentFile=/srv/graylog/secrets.env
+Environment=GRAYLOG_NODE_ID_FILE=/usr/share/graylog/data/data/node-id
+Environment=GRAYLOG_HTTP_BIND_ADDRESS=0.0.0.0:9000
+Environment=GRAYLOG_MONGODB_URI=mongodb://mongodb:27017/graylog
+Environment=GRAYLOG_SELFSIGNED_STARTUP=true
+# HTTPS: the certificate chain and PKCS#8 key go in /srv/graylog/tls (README.md).
+Environment=GRAYLOG_HTTP_ENABLE_TLS=true
+Environment=GRAYLOG_HTTP_TLS_CERT_FILE=/usr/share/graylog/data/tls/graylog.crt
+Environment=GRAYLOG_HTTP_TLS_KEY_FILE=/usr/share/graylog/data/tls/graylog.key
+Environment=GRAYLOG_HTTP_EXTERNAL_URI=https://graylog.example/
+Environment=GRAYLOG_ROOT_TIMEZONE=UTC
+Environment=GRAYLOG_SERVER_JAVA_OPTS=-Xms2g -Xmx2g
+Volume=/srv/graylog/server:/usr/share/graylog/data/data:Z
+Volume=/srv/graylog/journal:/usr/share/graylog/data/journal:Z
+Volume=/srv/graylog/tls:/usr/share/graylog/data/tls:ro,Z
+# Web and API; inputs: syslog UDP 514 and TCP 1514, GELF 12201 UDP and TCP,
+# Beats 5044. Container ports differ per protocol (see configure.py).
+PublishPort=443:9000/tcp
+PublishPort=9000:9000/tcp
+PublishPort=514:1514/udp
+PublishPort=1514:1515/tcp
+PublishPort=12201:12202/udp
+PublishPort=12201:12201/tcp
+PublishPort=5044:5044/tcp
+Ulimit=nofile=65536:65536
+NoNewPrivileges=true
+
+[Service]
+Restart=always
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

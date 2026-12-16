@@ -1,0 +1,9 @@
+[Unit]
+Description=Requests from the secops server for airgap-update (patch now, self-update)
+
+[Path]
+DirectoryNotEmpty=/srv/airgap-secops/updates/requests
+MakeDirectory=no
+
+[Install]
+WantedBy=paths.target

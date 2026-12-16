@@ -1,0 +1,28 @@
+{"Event": {
+  "uuid": "5bfb0a4e-0a2c-4b65-9d34-0a0b0c0d0e0f",
+  "info": "Sofacy phishing wave (test fixture)",
+  "date": "2026-11-20",
+  "timestamp": "1795000000",
+  "threat_level_id": "1",
+  "analysis": "2",
+  "Tag": [{"name": "tlp:green"}],
+  "Galaxy": [
+    {"type": "threat-actor", "name": "Threat Actor", "GalaxyCluster": [
+      {"uuid": "7cdff317-a673-4474-84ec-4f1754947823", "type": "threat-actor", "value": "Sofacy",
+       "description": "A made-up description for tests.", "meta": {"synonyms": ["APT28", "Fancy Bear"]}}]},
+    {"type": "mitre-attack-pattern", "name": "Attack Pattern", "GalaxyCluster": [
+      {"uuid": "2e34237d-8574-43f6-aace-ae2915de8597", "type": "mitre-attack-pattern", "value": "Spearphishing Attachment - T1566.001"}]}
+  ],
+  "Attribute": [
+    {"type": "ip-dst", "category": "Network activity", "value": "198.51.100.23", "to_ids": true, "timestamp": "1795000000",
+     "comment": "C2", "Galaxy": [{"type": "malpedia", "GalaxyCluster": [
+       {"uuid": "0b1f9d1b-5e4a-4c5e-9f2a-1d2c3b4a5f6e", "type": "malpedia", "value": "X-Agent", "meta": {"synonyms": ["CHOPSTICK"]}}]}]},
+    {"type": "domain", "category": "Network activity", "value": "evil.example", "to_ids": false},
+    {"type": "url", "category": "Network activity", "value": "hxxp://bad[.]example/a", "to_ids": "1"},
+    {"type": "mutex", "category": "Artifacts dropped", "value": "Global\\x", "to_ids": true}
+  ],
+  "Object": [
+    {"name": "file", "Attribute": [
+      {"type": "filename|md5", "category": "Payload delivery", "value": "a.exe|44d88612fea8a8f36de82e1278abb02f", "to_ids": true}]}
+  ]
+}}

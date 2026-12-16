@@ -1,0 +1,17 @@
+The rule files under this folder are a small, unmodified subset of the SigmaHQ
+rule repository, release r2026-07-01 (sigma_all_rules.zip; version.txt names the
+commit), kept as test fixtures for the airgap-secops Sigma importer.
+
+Source: https://github.com/SigmaHQ/sigma
+Each file keeps its authors in its `author` field and its references.
+
+The Windows rules (under rules/windows: builtin security, system and windefend
+services, process_creation, registry_set, pipe_created, ps_script and
+dns_query) come unmodified from the same release (version.txt) and test the
+Windows logsource mapping.
+
+They are licensed under the Detection Rule License (DRL) 1.1:
+https://github.com/SigmaHQ/Detection-Rule-License
+
+The rest of this repository is under its own license (MIT); the DRL 1.1 applies
+to these rule files only.

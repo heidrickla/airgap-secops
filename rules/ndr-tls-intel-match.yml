@@ -1,0 +1,30 @@
+id: ndr-tls-intel-match
+title: TLS or SSH session matched threat intelligence
+description: >
+  A TLS or SSH session seen on the wire carries an `ioc:` tag: its server address, server
+  name, client fingerprint (JA3 or JA4), certificate hash or HASSH is on a threat feed. A
+  known-bad fingerprint finds malware families that rotate their addresses but keep the same
+  TLS stack, so this catches command and control that address lists miss.
+severity: high
+risk: 50
+techniques:
+  - {id: T1573, tactic: command-and-control}
+  - {id: T1071.001, tactic: command-and-control}
+kind: stream
+detection:
+  session:
+    kind: [ndr.tls, zeek.ssl, suricata.tls, ndr.ssh, zeek.ssh, suricata.ssh]
+  tagged:
+    tags|contains: "ioc:"
+  condition: session and tagged
+tests:
+  - events:
+      - {kind: ndr.tls, src_ip: 10.0.0.5, dst_ip: 203.0.113.7, tls.client.ja4: t13d1516h2_8daaf6152771_e5627efa2ab1, tags: ["ioc:ja4-feed"]}
+  - name: an untagged session is ordinary traffic
+    fires: 0
+    events:
+      - {kind: ndr.tls, src_ip: 10.0.0.5, dst_ip: 203.0.113.7, tls.client.server_name: example.com}
+  - name: a tagged connection record is the address rule's
+    fires: 0
+    events:
+      - {kind: ndr.conn, src_ip: 10.0.0.5, dst_ip: 203.0.113.7, tags: ["ioc:feodo"]}

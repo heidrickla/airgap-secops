@@ -1,0 +1,26 @@
+id: shell-from-web-server
+title: Shell started by a web server process
+description: >
+  A web server or its application runtime started a command shell. Web servers do not
+  need shells; this is the signature of a web shell or a remote code execution bug in an
+  exposed application.
+severity: critical
+risk: 65
+techniques:
+  - {id: T1190, tactic: initial-access}
+  - {id: T1059.004, tactic: execution}
+kind: stream
+detection:
+  shell:
+    process: [sh, bash, dash, zsh, ash]
+  web_parent:
+    process.parent.name: [nginx, apache2, httpd, php-fpm, php-fpm8, php, tomcat, node, gunicorn, uwsgi, caddy]
+  condition: shell and web_parent
+tests:
+  - events:
+      - {action: process_start, process: sh, process.parent.name: nginx, host: web1, message: "sh -c id"}
+  - events:
+      - {kind: edr.process, source: agent, action: process_start, process: bash, process.parent.name: php-fpm, host: web1, process.command_line: "bash -c id"}
+  - fires: 0
+    events:
+      - {action: process_start, process: sh, process.parent.name: sshd, host: web1}

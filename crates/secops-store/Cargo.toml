@@ -1,0 +1,20 @@
+[package]
+name = "secops-store"
+description = "Day-partitioned event storage with full-text search for airgap-secops"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+secops-core.workspace = true
+tantivy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+proptest.workspace = true

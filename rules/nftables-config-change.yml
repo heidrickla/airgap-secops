@@ -1,0 +1,27 @@
+id: nftables-config-change
+title: Firewall rules changed
+description: >
+  The nftables ruleset was flushed, reloaded or the firewall service was stopped. The
+  default-deny firewall is a main control on these hosts, so a change should match a planned
+  deployment.
+severity: medium
+risk: 30
+techniques:
+  - {id: T1562.004, tactic: defense-evasion}
+kind: stream
+detection:
+  change:
+    message|contains:
+      - nft flush ruleset
+      - nft -f
+      - reloading nftables
+      - reloaded nftables
+      - stopped nftables
+      - stopping nftables
+      - nft delete
+  condition: change
+tests:
+  - events:
+      - {process: bash, host: web1, message: "nft flush ruleset"}
+  - events:
+      - {process: systemd, host: web1, message: "Stopped nftables.service."}

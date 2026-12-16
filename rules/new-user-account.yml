@@ -1,0 +1,18 @@
+id: new-user-account
+title: New local account created
+description: >
+  A local user account was created. Attackers add accounts to keep access after the first
+  foothold is cleaned up; on a managed estate every new account should have a ticket behind it.
+severity: medium
+risk: 30
+techniques:
+  - {id: T1136.001, tactic: persistence}
+kind: stream
+detection:
+  created:
+    process: [useradd, adduser]
+    message|contains: new user
+  condition: created
+tests:
+  - events:
+      - {process: useradd, host: web1, message: "new user: name=svc2, UID=1002, GID=1002, home=/home/svc2, shell=/bin/bash"}

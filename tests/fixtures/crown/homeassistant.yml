@@ -1,0 +1,51 @@
+# Home Assistant's core log (program homeassistant) and the ha-audit lines from the
+# automation in docs/CROWN.md. Invented values.
+source: homeassistant
+cases:
+  - name: password guessing from outside
+    program: homeassistant
+    host: ha
+    repeat: 5
+    message: "2026-12-15 10:00:00.123 WARNING (MainThread) [homeassistant.components.http.ban] Login attempt or request with invalid authentication from 203.0.113.30 (203.0.113.30). Requested URL: '/auth/login_flow/4c0e1b'. (Mozilla/5.0 (X11; Linux x86_64))"
+    expect: {kind: homeassistant, action: login_failure, src_ip: 203.0.113.30, crown.source: homeassistant}
+    fires: [ha-login-failure-burst]
+  - name: Home Assistant bans the address
+    program: homeassistant
+    host: ha
+    message: '2026-12-15 10:01:00.456 WARNING (MainThread) [homeassistant.components.http.ban] Banned IP 203.0.113.30 for too many login attempts'
+    expect: {action: ip_banned, src_ip: 203.0.113.30, ha.event: ip_banned}
+    fires: [ha-ip-banned]
+  - name: a user created
+    program: ha-audit
+    host: ha
+    message: 'event=user_added user_id=8f14e45fceea167a5a36dedd4bea2543 name=guest by=alice'
+    expect: {kind: homeassistant, action: account_created, ha.event: user_added, ha.target_user: guest, user: alice}
+    fires: [ha-user-or-token-added]
+  - name: an integration loaded after start
+    program: homeassistant
+    host: ha
+    message: 'ha-audit event=component_loaded component=hacs started=true'
+    expect: {ha.event: integration_added, ha.integration: hacs}
+    fires: [ha-integration-added]
+  - name: the automation's line as system_log.write puts it in the core log
+    program: homeassistant
+    host: ha
+    message: '2026-12-15 10:03:00.789 WARNING (MainThread) [ha_audit] ha-audit event=user_added user_id=c4ca4238a0b923820dcc509a6f75849b component= started=true'
+    expect: {kind: homeassistant, ha.event: user_added, ha.user_id: c4ca4238a0b923820dcc509a6f75849b}
+    fires: [ha-user-or-token-added]
+  - name: integrations loading at start are not new
+    program: ha-audit
+    host: ha
+    message: 'event=component_loaded component=zha started=false'
+    expect: {ha.event: other}
+  - name: a long-lived token reported by a forwarder
+    program: ha-audit
+    host: ha
+    message: 'event=token_created name=alice by=alice client_name="kitchen tablet"'
+    expect: {ha.event: token_created, ha.client_name: kitchen tablet}
+    fires: [ha-user-or-token-added]
+  - name: a user removed
+    program: ha-audit
+    host: ha
+    message: 'event=user_removed name=guest by=alice'
+    expect: {action: account_deleted}

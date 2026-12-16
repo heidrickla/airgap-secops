@@ -1,0 +1,27 @@
+id: ioc-ip-contact
+title: Traffic with a known-bad address
+description: >
+  A connection involved an address that a threat feed lists as malicious (the event carries
+  an `ioc:` tag added at ingest). Even a blocked attempt shows who is probing you, and an
+  allowed one from inside may be command and control.
+severity: high
+risk: 45
+techniques:
+  - {id: T1071.004, tactic: command-and-control}
+  - {id: T1190, tactic: initial-access}
+kind: stream
+detection:
+  tagged:
+    tags|contains: "ioc:"
+  has_ip:
+    - src_ip|re: ".+"
+    - dst_ip|re: ".+"
+  is_dns:
+    kind: dns
+  condition: tagged and has_ip and not is_dns
+tests:
+  - events:
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.99, dst_ip: 10.0.0.2, tags: ["ioc:feodo"]}
+  - fires: 0
+    events:
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.99, dst_ip: 10.0.0.2}

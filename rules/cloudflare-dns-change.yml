@@ -1,0 +1,22 @@
+id: cloudflare-dns-change
+title: Cloudflare DNS record changed
+description: >
+  A DNS record in a Cloudflare zone was created, edited or deleted. Pointing a name the
+  estate trusts somewhere else redirects logins, webhooks and certificate checks to an
+  attacker, and nothing on the estate's own network would notice.
+severity: medium
+risk: 30
+techniques:
+  - {id: T1584.002, tactic: resource-development}
+kind: stream
+detection:
+  change:
+    kind: cloudflare
+    cloudflare.event: dns_change
+  condition: change
+tests:
+  - events:
+      - {kind: cloudflare, action: config_change, host: cloudflare, user: alice@example.com, cloudflare.event: dns_change, cloudflare.resource_name: ha.example.com}
+  - fires: 0
+    events:
+      - {kind: cloudflare, action: login_success, host: cloudflare, cloudflare.event: access_login}

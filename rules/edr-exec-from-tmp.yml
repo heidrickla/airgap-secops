@@ -1,0 +1,29 @@
+id: edr-exec-from-tmp
+title: Program started from a temporary directory
+description: >
+  The endpoint agent saw a program start from /tmp, /var/tmp or /dev/shm. These folders are
+  writable by anyone and cleared on reboot, so they are where droppers, miners and downloaded
+  tools run from; legitimate software is installed elsewhere.
+severity: high
+risk: 45
+techniques:
+  - {id: T1059, tactic: execution}
+  - {id: T1105, tactic: command-and-control}
+kind: stream
+detection:
+  selection:
+    kind: edr.process
+    action: process_start
+    process.executable|startswith: [/tmp/, /var/tmp/, /dev/shm/]
+  condition: selection
+tests:
+  - events:
+      - {kind: edr.process, source: agent, action: process_start, host: web1, process: kworker, process.executable: /tmp/.x/kworker}
+  - events:
+      - {kind: edr.process, source: agent, action: process_start, host: web1, process: miner, process.executable: /dev/shm/miner}
+  - fires: 0
+    events:
+      - {kind: edr.process, source: agent, action: process_start, host: web1, process: curl, process.executable: /usr/bin/curl}
+  - fires: 0
+    events:
+      - {kind: edr.process, source: agent, action: process_end, host: web1, process: kworker, process.executable: /tmp/.x/kworker}

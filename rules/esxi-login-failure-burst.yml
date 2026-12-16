@@ -1,0 +1,26 @@
+id: esxi-login-failure-burst
+title: ESXi login failures from one address
+description: >
+  Several failed logins to an ESXi host from one address in a few minutes, over SSH, the
+  host client or the API. A host root password opens every VM on it, so guessing at the
+  hypervisor is an attempt on everything above it.
+severity: high
+risk: 40
+techniques:
+  - {id: T1110.001, tactic: credential-access}
+kind: stream
+detection:
+  failed:
+    kind: esxi
+    action: login_failure
+  condition: failed
+threshold:
+  count: 5
+  within: 5m
+  by: [src_ip]
+tests:
+  - events:
+      - {kind: esxi, action: login_failure, host: esxi1, user: root, src_ip: 10.0.0.66, _repeat: 5}
+  - fires: 0
+    events:
+      - {kind: esxi, action: login_failure, host: esxi1, user: root, src_ip: 10.0.0.66, _repeat: 3}

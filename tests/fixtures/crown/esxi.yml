@@ -1,0 +1,45 @@
+# ESXi host syslog as it reaches Graylog (udp 514), program from the syslog tag. Invented values.
+source: esxi
+cases:
+  - name: an SSH session on a host
+    program: hostd
+    host: esxi2
+    message: "SSH session was opened for 'root@10.0.10.15'."
+    expect: {kind: esxi, action: login_success, user: root, src_ip: 10.0.10.15, esxi.event: ssh_session, crown.source: esxi}
+    fires: [esxi-shell-activity]
+  - name: the ESXi Shell opened
+    program: shell
+    host: esxi2
+    message: 'Interactive shell session started'
+    expect: {action: shell_session, esxi.event: shell_session}
+    fires: [esxi-shell-activity]
+  - name: listing VMs from the shell, the ransomware prelude
+    program: shell
+    host: esxi2
+    message: '[root]: vim-cmd vmsvc/getallvms'
+    expect: {action: process_start, user: root, esxi.command: vim-cmd vmsvc/getallvms}
+    fires: [esxi-shell-vm-kill]
+  - name: an ordinary shell command
+    program: shell
+    host: esxi2
+    message: '[root]: esxcli system version get'
+    expect: {esxi.event: shell_command}
+  - name: root password guessing against the host
+    program: hostd
+    host: esxi3
+    repeat: 5
+    message: 'Rejected password for user root from 10.0.0.66'
+    expect: {kind: esxi, action: login_failure, user: root, src_ip: 10.0.0.66}
+    fires: [esxi-login-failure-burst]
+  - name: lockdown mode lifted
+    program: vobd
+    host: esxi3
+    message: '[UserLevelCorrelator] 2207461803us: [esx.audit.lockdownmode.disabled] Administrator access to the host has been enabled.'
+    expect: {kind: esxi, esxi.lockdown: disabled}
+    fires: [esxi-lockdown-disabled]
+  - name: SSH enabled on the host itself
+    program: hostd
+    host: esxi3
+    message: 'SSH access has been enabled'
+    expect: {kind: esxi, esxi.service: ssh, esxi.state: enabled}
+    fires: [esxi-ssh-enabled]

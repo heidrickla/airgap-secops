@@ -1,0 +1,21 @@
+id: sudo-root-new-user
+title: Sudo to root by a user not seen before
+description: >
+  A user ran a command as root through sudo for the first time in 30 days of history. A
+  new account gaining root, or an old one suddenly using it, is how privilege escalation
+  looks in sudo logs. The query's {since} is replaced by the start of the interval.
+severity: medium
+risk: 30
+techniques:
+  - {id: T1548.003, tactic: privilege-escalation}
+kind: scheduled
+query: >-
+  kind=sudo message="*USER=root*"
+  | stats earliest(_time) as first_seen, count by user, host
+  | where first_seen > "{since}"
+every: 15m
+range: 30d
+key: [user]
+tests:
+  - rows:
+      - {user: mallory, host: web1, first_seen: "2027-01-15T08:00:00Z", count: 2}

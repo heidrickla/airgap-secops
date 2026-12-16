@@ -1,0 +1,44 @@
+[Unit]
+Description=airgap-secops security operations platform
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=airgap-secops
+Group=airgap-secops
+ExecStart=/usr/local/bin/airgap-secops --config /etc/airgap-secops/config.toml
+WorkingDirectory=/srv/airgap-secops
+Restart=on-failure
+RestartSec=5
+# Low ports for syslog and HTTPS without running as root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+# No MemoryDenyWriteExecute: yara-x compiles YARA hunt rules to native code.
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+ReadWritePaths=/srv/airgap-secops
+ReadOnlyPaths=/etc/airgap-secops
+# The integrity signing key stays root-only; systemd passes the service a copy.
+LoadCredential=integrity.key:/etc/airgap-secops/integrity.key
+UMask=0027
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

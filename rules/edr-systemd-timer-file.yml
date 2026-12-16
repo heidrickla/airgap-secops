@@ -1,0 +1,45 @@
+id: edr-systemd-timer-file
+title: Systemd timer unit created or changed
+description: >
+  A systemd timer unit was created, changed or renamed into place. A timer runs its service on
+  a schedule, so attackers use one for persistence and for recurring execution without cron;
+  package installs and administrators also add timers, so check who made the change and what
+  the timer's service runs.
+severity: medium
+risk: 30
+techniques:
+  - {id: T1053.006, tactic: persistence}
+kind: stream
+detection:
+  file_change:
+    kind: edr.file
+    action: [file_create, file_modify]
+  renamed:
+    kind: edr.file
+    action: file_rename
+  timer_path:
+    file.path|endswith: .timer
+  unit_dir:
+    file.path|startswith: [/etc/systemd/system/, /usr/lib/systemd/system/, /lib/systemd/system/, /run/systemd/system/]
+  user_unit_dir:
+    file.path|contains: /.config/systemd/user/
+  timer_target:
+    file.target_path|endswith: .timer
+  unit_dir_target:
+    file.target_path|startswith: [/etc/systemd/system/, /usr/lib/systemd/system/, /lib/systemd/system/, /run/systemd/system/]
+  user_unit_dir_target:
+    file.target_path|contains: /.config/systemd/user/
+  condition: (file_change and timer_path and (unit_dir or user_unit_dir)) or (renamed and timer_target and (unit_dir_target or user_unit_dir_target))
+tests:
+  - events:
+      - {kind: edr.file, source: agent, action: file_create, host: web1, file.path: /etc/systemd/system/airgap-validate-r1.timer}
+  - events:
+      - {kind: edr.file, source: agent, action: file_create, host: web1, file.path: /home/bob/.config/systemd/user/sync.timer}
+  - events:
+      - {kind: edr.file, source: agent, action: file_rename, host: web1, file.path: /tmp/x, file.target_path: /etc/systemd/system/backup.timer}
+  - fires: 0
+    events:
+      - {kind: edr.file, source: agent, action: file_create, host: web1, file.path: /etc/systemd/system/update.service}
+  - fires: 0
+    events:
+      - {kind: edr.file, source: agent, action: file_delete, host: web1, file.path: /etc/systemd/system/old.timer}

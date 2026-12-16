@@ -1,0 +1,49 @@
+id: win-office-browser-scheduled-task
+title: Scheduled task created by an Office or browser process
+description: >
+  Word, Excel, PowerPoint, Outlook or a web browser started schtasks.exe to create a task, or
+  wrote a task file itself. Documents and web pages have no business scheduling programs, and
+  a macro or exploit that does is setting up persistence for whatever it just dropped.
+severity: high
+risk: 70
+techniques:
+  - {id: T1053.005, tactic: persistence}
+  - {id: T1566.001, tactic: initial-access}
+kind: stream
+detection:
+  schtasks:
+    kind: edr.process
+    action: process_start
+    process.executable|endswith: \schtasks.exe
+    process.command_line|contains: /create
+  task_file:
+    kind: edr.file
+    action: file_create
+    file.path|contains: \Windows\System32\Tasks\
+  office_parent:
+    process.parent.executable|endswith: &office
+      - \winword.exe
+      - \excel.exe
+      - \powerpnt.exe
+      - \outlook.exe
+      - \msaccess.exe
+      - \mspub.exe
+      - \onenote.exe
+      - \visio.exe
+      - \chrome.exe
+      - \msedge.exe
+      - \firefox.exe
+      - \iexplore.exe
+      - \brave.exe
+      - \opera.exe
+  office_writer:
+    process.executable|endswith: *office
+  condition: (schtasks and office_parent) or (task_file and office_writer)
+tests:
+  - events:
+      - {kind: edr.process, source: agent, action: process_start, host: WS-FIN-07, process.executable: "C:\\Windows\\System32\\schtasks.exe", process.command_line: "schtasks.exe /create /tn Updater /tr C:\\Users\\alice\\AppData\\Local\\Temp\\upd.exe /sc onlogon", process.parent.executable: "C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE"}
+  - events:
+      - {kind: edr.file, source: agent, action: file_create, host: WS-FIN-07, file.path: "C:\\Windows\\System32\\Tasks\\Updater", process.executable: "C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE"}
+  - fires: 0
+    events:
+      - {kind: edr.process, source: agent, action: process_start, host: WS-FIN-07, process.executable: "C:\\Windows\\System32\\schtasks.exe", process.command_line: "schtasks.exe /create /tn Backup /tr C:\\backup.cmd /sc daily", process.parent.executable: "C:\\Windows\\System32\\cmd.exe"}

@@ -1,0 +1,23 @@
+id: esxi-root-login
+title: Root logged in to an ESXi host
+description: >
+  The root account authenticated on an ESXi host. Root on the hypervisor owns every VM on
+  it, so routine administration should use named accounts and any root login deserves a
+  reason.
+severity: high
+risk: 40
+techniques:
+  - {id: T1078, tactic: initial-access}
+kind: stream
+detection:
+  root_login:
+    kind: esxi
+    action: login_success
+    user: root
+  condition: root_login
+tests:
+  - events:
+      - {kind: esxi, action: login_success, user: root, src_ip: 10.0.0.9, host: esx1}
+  - fires: 0
+    events:
+      - {kind: esxi, action: login_failure, user: root, src_ip: 10.0.0.9}

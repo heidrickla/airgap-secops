@@ -1,0 +1,29 @@
+id: ssh-brute-force
+title: SSH brute force
+description: >
+  Many failed SSH logins from one address in a few minutes. Guessing passwords against an
+  exposed or reachable SSH service is the commonest first step of an intrusion, and a
+  success after a burst like this means the guess worked.
+severity: high
+risk: 40
+techniques:
+  - {id: T1110.001, tactic: credential-access}
+kind: stream
+detection:
+  failed:
+    kind: sshd
+    action: login_failure
+  condition: failed
+threshold:
+  count: 10
+  within: 5m
+  by: [src_ip]
+tests:
+  - name: ten failures from one address
+    events:
+      - {kind: sshd, action: login_failure, user: bob, src_ip: 203.0.113.9, host: web1, _repeat: 10}
+  - name: failures from many addresses stay quiet
+    fires: 0
+    events:
+      - {kind: sshd, action: login_failure, user: bob, src_ip: 203.0.113.9, _repeat: 5}
+      - {kind: sshd, action: login_failure, user: bob, src_ip: 203.0.113.10, _repeat: 5}

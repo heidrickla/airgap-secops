@@ -1,0 +1,26 @@
+id: edr-kev-vulnerable-package
+title: Package with a known exploited vulnerability
+description: >
+  An endpoint's package inventory holds a version that a distribution security tracker lists as
+  vulnerable to a CVE in CISA's Known Exploited Vulnerabilities catalogue. Attackers are using
+  that flaw in the wild, so patch the package before its KEV due date, or isolate the host if
+  it faces the network and cannot be patched now.
+severity: high
+risk: 40
+techniques:
+  - {id: T1190, tactic: initial-access}
+  - {id: T1210, tactic: lateral-movement}
+kind: stream
+detection:
+  selection:
+    kind: edr.vulnerability
+    action: kev_package
+    vulnerability.kev: "true"
+  condition: selection
+tests:
+  - events:
+      - {kind: edr.vulnerability, source: agent, action: kev_package, host: web1, package.name: xz, package.version: 5.6.1-2, vulnerability.id: AVG-2800, vulnerability.cve: CVE-2024-3094, vulnerability.kev: "true"}
+  - name: a vulnerability outside the catalogue is left to the endpoint page
+    fires: 0
+    events:
+      - {kind: edr.vulnerability, source: agent, action: vulnerable_package, host: web1, package.name: vim, vulnerability.kev: "false"}

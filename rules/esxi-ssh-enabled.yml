@@ -1,0 +1,24 @@
+id: esxi-ssh-enabled
+title: ESXi SSH or Shell enabled
+description: >
+  SSH or the ESXi Shell was switched on for a host. They are off by default for a reason;
+  ransomware crews enable them on ESXi to encrypt datastores, so an unplanned change is a
+  strong early signal.
+severity: high
+risk: 40
+techniques:
+  - {id: T1133, tactic: initial-access}
+  - {id: T1021.004, tactic: lateral-movement}
+kind: stream
+detection:
+  ssh_on:
+    kind: esxi
+    message|contains:
+      - ssh access has been enabled
+      - esxi shell for the host has been enabled
+      - tsm-ssh started
+      - tsm started
+  condition: ssh_on
+tests:
+  - events:
+      - {kind: esxi, host: esx1, message: "SSH access has been enabled"}

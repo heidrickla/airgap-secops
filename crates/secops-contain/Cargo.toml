@@ -1,0 +1,28 @@
+[package]
+name = "secops-contain"
+description = "Network containment for airgap-secops: UniFi client blocking and quarantine with approval, expiry and a protected list"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# A UniFi Network stand-in for tests (std::net, no async runtime).
+mock = []
+
+[dependencies]
+secops-playbook.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
+rustls.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+ipnet.workspace = true
+thiserror.workspace = true
+time.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true
+tempfile.workspace = true

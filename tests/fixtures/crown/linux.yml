@@ -1,0 +1,37 @@
+# Linux hosts' journald through syslog-ng, program from SYSLOG_IDENTIFIER. Invented values.
+source: linux
+cases:
+  - name: faillock locks an account
+    program: sshd
+    host: soc
+    message: 'pam_faillock(sshd:auth): Consecutive login failures for user socdev account temporarily locked'
+    expect: {kind: pam, action: account_locked, user: socdev, pam.service: sshd, crown.source: linux}
+    fires: [linux-account-locked]
+  - name: console password guessing
+    program: login
+    host: graylog
+    repeat: 5
+    message: 'pam_unix(login:auth): authentication failure; logname=LOGIN uid=0 euid=0 tty=tty1 ruser= rhost=  user=root'
+    expect: {kind: pam, action: login_failure, user: root, pam.service: login}
+    fires: [linux-pam-failure-burst]
+  - name: a service enabled on the forge host
+    program: systemctl
+    host: forge
+    message: "Created symlink '/etc/systemd/system/multi-user.target.wants/forge-sync.service' → '/etc/systemd/system/forge-sync.service'."
+    expect: {kind: systemd, action: service_enabled, systemd.unit: forge-sync.service, tags: "crown:host"}
+    fires: [linux-crown-host-key-or-unit]
+  - name: the same on an ordinary host
+    program: systemctl
+    host: web1
+    message: 'Created symlink /etc/systemd/system/multi-user.target.wants/sync.service → /etc/systemd/system/sync.service.'
+    expect: {action: service_enabled, tags: null}
+  - name: a cockpit session
+    program: cockpit-session
+    host: graylog
+    message: 'pam_unix(cockpit:session): session opened for user alice(uid=1000) by (uid=0)'
+    expect: {kind: pam, action: login_success, user: alice}
+  - name: sshd lines keep their own parser
+    program: sshd
+    host: vault
+    message: 'Accepted publickey for deploy from 10.0.10.15 port 51514 ssh2: ED25519-CERT SHA256:Qm9ndXNGaW5nZXJwcmludA ID c-5d2f3a10-8b7e-4c61-9f0a-2a6e1c7d4b90 (serial 9) CA ED25519 SHA256:Tm90QVJlYWxDQUtleQ'
+    expect: {kind: sshd, action: login_success, user: deploy, tags: "crown:host"}

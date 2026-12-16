@@ -1,0 +1,28 @@
+id: ssh-authorized-keys-added
+title: SSH key added to authorized_keys
+description: >
+  A file named authorized_keys was written. Adding a public key gives its owner passwordless
+  access to the account for as long as the key stays, surviving password resets, so it is a
+  favourite persistence step.
+severity: high
+risk: 45
+techniques:
+  - {id: T1098.004, tactic: persistence}
+kind: stream
+detection:
+  file_event:
+    file.path|endswith: authorized_keys
+    action: [file_create, file_write, file_modify]
+  shell_write:
+    message|re: "(>>?|\\btee\\b|\\bcp\\b|\\bmv\\b)\\s*\\S*authorized_keys"
+  condition: file_event or shell_write
+tests:
+  - events:
+      - {action: file_write, host: web1, user: bob, file.path: /home/bob/.ssh/authorized_keys}
+  - events:
+      - {host: web1, message: "echo ssh-ed25519 AAAA >> /root/.ssh/authorized_keys"}
+  - events:
+      - {kind: edr.file, source: agent, action: file_modify, host: web1, file.path: /root/.ssh/authorized_keys}
+  - fires: 0
+    events:
+      - {action: file_write, host: web1, file.path: /home/bob/.ssh/known_hosts}

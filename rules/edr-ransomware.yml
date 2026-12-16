@@ -1,0 +1,22 @@
+id: edr-ransomware
+title: Ransomware behaviour detected
+description: >
+  The endpoint agent saw a process rewrite many files in a short window, the pattern of
+  ransomware encrypting a disk. Every second counts here, so isolate the host and check
+  whether the agent already stopped the process.
+severity: critical
+risk: 80
+techniques:
+  - {id: T1486, tactic: impact}
+kind: stream
+detection:
+  selection:
+    kind: edr.detection
+    detection.name: ransomware
+  condition: selection
+tests:
+  - events:
+      - {kind: edr.detection, source: agent, action: detection, host: web1, detection.name: ransomware, detection.files: 240, detection.killed: "true"}
+  - fires: 0
+    events:
+      - {kind: edr.detection, source: agent, action: detection, host: web1, detection.name: yara}

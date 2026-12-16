@@ -1,0 +1,22 @@
+id: crown-login-new-address
+title: Crown-jewel system used from a new address
+description: >
+  A user of the forge, vCenter, an ESXi host, the password store or Cloudflare Access came
+  from an address never seen for that user. These systems are used from a handful of known
+  machines, so a new address after the learning period is a stolen session, a new device
+  nobody mentioned, or an attacker inside the network.
+severity: medium
+risk: 30
+techniques:
+  - {id: T1078, tactic: initial-access}
+kind: stream
+detection:
+  first:
+    crown.new_address: "true"
+  condition: first
+tests:
+  - events:
+      - {kind: forge, host: forge, user: alice, src_ip: 10.0.9.77, crown.new_address: "true"}
+  - fires: 0
+    events:
+      - {kind: forge, host: forge, user: alice, src_ip: 10.0.0.9}

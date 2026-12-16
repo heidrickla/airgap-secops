@@ -1,0 +1,22 @@
+id: ha-ip-banned
+title: Home Assistant banned an address
+description: >
+  Home Assistant's own ban list blocked an address after too many failed logins. The ban
+  stops the guessing, but it means someone tried hard enough to trip it, and an address
+  inside the network or the Cloudflare tunnel's means the attempt came from somewhere trusted.
+severity: high
+risk: 35
+techniques:
+  - {id: T1110, tactic: credential-access}
+kind: stream
+detection:
+  banned:
+    kind: homeassistant
+    ha.event: ip_banned
+  condition: banned
+tests:
+  - events:
+      - {kind: homeassistant, action: ip_banned, host: ha, src_ip: 203.0.113.30, ha.event: ip_banned}
+  - fires: 0
+    events:
+      - {kind: homeassistant, action: login_failure, host: ha, src_ip: 203.0.113.30}

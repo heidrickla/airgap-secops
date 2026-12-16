@@ -1,0 +1,23 @@
+id: cloudflare-access-policy-change
+title: Cloudflare Access or firewall policy changed
+description: >
+  An Access application, policy, group, identity provider or service token, or a WAF or
+  firewall rule, was changed in the Cloudflare account. Loosening a policy is how a published
+  service ends up reachable by anyone, and it leaves the tunnel looking healthy.
+severity: high
+risk: 45
+techniques:
+  - {id: T1562.007, tactic: defense-evasion}
+  - {id: T1484, tactic: defense-evasion}
+kind: stream
+detection:
+  change:
+    kind: cloudflare
+    cloudflare.event: [access_policy_change, firewall_change]
+  condition: change
+tests:
+  - events:
+      - {kind: cloudflare, action: config_change, host: cloudflare, user: alice@example.com, cloudflare.event: access_policy_change, cloudflare.resource_type: access.policy}
+  - fires: 0
+    events:
+      - {kind: cloudflare, action: config_change, host: cloudflare, cloudflare.event: other_change}

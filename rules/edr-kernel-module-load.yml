@@ -1,0 +1,21 @@
+id: edr-kernel-module-load
+title: Kernel module loaded
+description: >
+  A kernel module was loaded. Modules run with full control of the machine and rootkits are
+  delivered this way, so loads outside of boot and planned driver changes are worth checking.
+severity: medium
+risk: 25
+techniques:
+  - {id: T1547.006, tactic: persistence}
+kind: stream
+detection:
+  selection:
+    kind: edr.module
+    action: module_load
+  condition: selection
+tests:
+  - events:
+      - {kind: edr.module, source: agent, action: module_load, host: web1, module.name: diamorphine, module.size: 16384}
+  - fires: 0
+    events:
+      - {kind: edr.process, source: agent, action: process_start, host: web1, process: modprobe}

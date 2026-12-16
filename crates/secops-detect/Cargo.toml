@@ -1,0 +1,22 @@
+[package]
+name = "secops-detect"
+description = "Detection engine for airgap-secops: Sigma-style rules, scheduled rules, risk-based alerting, UEBA and ATT&CK coverage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+secops-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+thiserror.workspace = true
+time.workspace = true
+uuid.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
+ipnet.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

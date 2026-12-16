@@ -1,0 +1,30 @@
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Sysmon" Guid="{5770385F-C22A-43E0-BF4C-06F5698FFBD9}" />
+    <EventID>15</EventID>
+    <Version>5</Version>
+    <Level>4</Level>
+    <Task>15</Task>
+    <Opcode>0</Opcode>
+    <Keywords>0x8000000000000000</Keywords>
+    <TimeCreated SystemTime="2026-12-15T09:13:50.0000000Z" />
+    <EventRecordID>1011</EventRecordID>
+    <Correlation />
+    <Execution ProcessID="3120" ThreadID="4400" />
+    <Channel>Microsoft-Windows-Sysmon/Operational</Channel>
+    <Computer>WS-FIN-07.corp.example</Computer>
+    <Security UserID="S-1-5-18" />
+  </System>
+  <EventData>
+    <Data Name="RuleName">-</Data>
+    <Data Name="UtcTime">2026-12-15 09:13:49.500</Data>
+    <Data Name="ProcessGuid">{8a7c5d1e-0aa0-6789-0300-000000002f00}</Data>
+    <Data Name="ProcessId">4112</Data>
+    <Data Name="Image">C:\Windows\explorer.exe</Data>
+    <Data Name="TargetFilename">C:\Users\alice\Downloads\invoice.docm:Zone.Identifier</Data>
+    <Data Name="CreationUtcTime">2026-12-15 09:13:40.000</Data>
+    <Data Name="Hash">SHA1=AA11BB22CC33DD44EE55FF66778899AABBCCDDEE,MD5=0123456789ABCDEF0123456789ABCDEF,SHA256=FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210,IMPHASH=00000000000000000000000000000000</Data>
+    <Data Name="Contents">[ZoneTransfer]  ZoneId=3  HostUrl=https://files.example/invoice.docm  </Data>
+    <Data Name="User">CORP\alice</Data>
+  </EventData>
+</Event>

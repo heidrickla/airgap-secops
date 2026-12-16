@@ -1,0 +1,25 @@
+id: vcenter-sensitive-vm-snapshot
+title: Snapshot taken, reverted or removed on a sensitive VM
+description: >
+  A snapshot operation ran on a VM named in crown.sensitive_vms. A snapshot with memory
+  copies everything the VM holds in RAM, unlocked keys and the password store included, to
+  a file anyone with datastore access can read; a revert can roll a host back past a fix or
+  erase evidence.
+severity: high
+risk: 50
+techniques:
+  - {id: T1003, tactic: credential-access}
+  - {id: T1565.001, tactic: impact}
+kind: stream
+detection:
+  snap:
+    kind: vcenter
+    vcenter.event: vm_snapshot
+    vcenter.sensitive: "true"
+  condition: snap
+tests:
+  - events:
+      - {kind: vcenter, action: vm_snapshot, host: vcenter, user: "VSPHERE.LOCAL\\alice", vcenter.vm: vault, vcenter.event: vm_snapshot, vcenter.snapshot_op: createSnapshot, vcenter.sensitive: "true"}
+  - fires: 0
+    events:
+      - {kind: vcenter, action: vm_snapshot, host: vcenter, vcenter.vm: scratch, vcenter.event: vm_snapshot}

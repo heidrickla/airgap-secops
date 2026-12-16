@@ -1,0 +1,13 @@
+[package]
+name = "secops-hunt"
+description = "The live hunt query language of airgap-secops: an osquery-flavoured SELECT over the agent's own tables, parsed and validated the same way on the server and the agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

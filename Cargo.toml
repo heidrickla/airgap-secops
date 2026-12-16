@@ -1,0 +1,67 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+secops-core = { path = "crates/secops-core" }
+secops-store = { path = "crates/secops-store" }
+secops-query = { path = "crates/secops-query" }
+secops-ingest = { path = "crates/secops-ingest" }
+secops-detect = { path = "crates/secops-detect" }
+secops-intel = { path = "crates/secops-intel" }
+secops-case = { path = "crates/secops-case" }
+secops-playbook = { path = "crates/secops-playbook" }
+secops-edr = { path = "crates/secops-edr" }
+secops-ndr = { path = "crates/secops-ndr" }
+secops-contain = { path = "crates/secops-contain" }
+secops-sigma = { path = "crates/secops-sigma" }
+secops-deceive = { path = "crates/secops-deceive" }
+secops-notify = { path = "crates/secops-notify" }
+secops-geo = { path = "crates/secops-geo" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+toml = "0.9"
+thiserror = "2"
+anyhow = "1"
+time = { version = "0.3", features = ["serde", "formatting", "parsing", "macros"] }
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
+regex = "1"
+uuid = { version = "1", features = ["v7", "serde"] }
+flate2 = "1"
+ipnet = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+axum = "0.8"
+csv = "1"
+proptest = "1"
+tempfile = "3"
+tantivy = "0.27"
+rhai = { version = "1", features = ["serde"] }
+axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rcgen = "0.14"
+argon2 = "0.5"
+rand = "0.9"
+sha2 = "0.10"
+sha1 = "0.10"
+base64 = "0.22"
+hex = "0.4"
+subtle = "2"
+clap = { version = "4", features = ["derive"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs", "set-header", "limit"] }
+http-body-util = "0.1"
+libc = "0.2"
+yara-x = "1.25"
+md-5 = "0.10"
+x509-parser = "0.18"
+ring = "0.17"
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls", "ring", "webpki-roots"] }

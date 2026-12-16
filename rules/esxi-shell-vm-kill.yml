@@ -1,0 +1,26 @@
+id: esxi-shell-vm-kill
+title: ESXi Shell command stops VMs or opens the firewall
+description: >
+  A command typed in the ESXi Shell powers off or kills VMs, lists them for scripting, or
+  changes the host firewall or SSH service. This is the exact sequence ESXi ransomware runs
+  before encrypting datastores: enumerate VMs, stop them, then touch the files.
+severity: critical
+risk: 60
+techniques:
+  - {id: T1529, tactic: impact}
+  - {id: T1059.004, tactic: execution}
+kind: stream
+detection:
+  command:
+    kind: esxi
+    esxi.event: shell_command
+    esxi.command|re: "(vim-cmd\\s+vmsvc/(power\\.off|power\\.shutdown|getallvms|destroy)|esxcli\\s+vm\\s+process\\s+(list|kill)|esxcli\\s+network\\s+firewall\\s+set|esxcli\\s+system\\s+settings\\s+kernel|/etc/init\\.d/(SSH|sshd)\\s+start|vmdkops|\\.vmdk.*\\b(mv|openssl|crypt))"
+  condition: command
+tests:
+  - events:
+      - {kind: esxi, action: process_start, host: esxi3, user: root, esxi.event: shell_command, esxi.command: "vim-cmd vmsvc/power.off 12"}
+  - events:
+      - {kind: esxi, action: process_start, host: esxi3, user: root, esxi.event: shell_command, esxi.command: "esxcli vm process kill --type=force --world-id=1052"}
+  - fires: 0
+    events:
+      - {kind: esxi, action: process_start, host: esxi3, user: root, esxi.event: shell_command, esxi.command: "esxcli system version get"}

@@ -1,0 +1,25 @@
+id: ha-user-or-token-added
+title: Home Assistant user or long-lived token added
+description: >
+  A Home Assistant user was created or a long-lived access token was issued. Either is a
+  standing credential to the system that runs the locks, the alarm and the cameras, and a
+  token works from anywhere the API is reachable without a password or second factor.
+severity: high
+risk: 45
+techniques:
+  - {id: T1136, tactic: persistence}
+  - {id: T1098, tactic: persistence}
+kind: stream
+detection:
+  added:
+    kind: homeassistant
+    ha.event: [user_added, token_created]
+  condition: added
+tests:
+  - events:
+      - {kind: homeassistant, action: account_created, host: ha, ha.event: user_added, ha.target_user: guest}
+  - events:
+      - {kind: homeassistant, action: config_change, host: ha, user: alice, ha.event: token_created}
+  - fires: 0
+    events:
+      - {kind: homeassistant, action: account_deleted, host: ha, ha.event: user_removed}

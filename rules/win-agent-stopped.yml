@@ -1,0 +1,49 @@
+id: win-agent-stopped
+title: Windows agent stopped or disabled
+description: >
+  The airgap-agent service on a Windows host said it was asked to stop, Windows reported the
+  service stopped or its start type changed, or a command line stopped, deleted or killed it.
+  A reboot stops it too, but then the agent says so instead; stopping the agent by hand is how
+  an intruder blinds the SOC, so confirm who did it.
+severity: high
+risk: 50
+techniques:
+  - {id: T1562.001, tactic: defense-evasion}
+kind: stream
+detection:
+  agent_says:
+    kind: edr.audit
+    source: agent
+    action: agent_stopping
+  service_stopped:
+    kind: edr.service
+    action: service_state
+    service.name: [airgap-agent, airgap-secops agent]
+    service.state: stopped
+  service_disabled:
+    kind: edr.service
+    action: service_start_type_change
+    service.name: [airgap-agent, airgap-secops agent]
+  command:
+    kind: edr.process
+    action: process_start
+    process.command_line|re:
+      - "(?i)\\b(sc|net)(\\.exe)?\\s+(stop|delete|config|pause)\\s+\"?airgap-agent"
+      - "(?i)\\btaskkill(\\.exe)?\\b.*airgap-agent"
+      - "(?i)\\b(stop|remove|set)-service\\b.*airgap-agent"
+  condition: agent_says or service_stopped or service_disabled or command
+tests:
+  - events:
+      - {kind: edr.audit, source: agent, action: agent_stopping, host: WS-FIN-07, host.os.type: windows}
+  - events:
+      - {kind: edr.service, source: agent, action: service_state, host: WS-FIN-07, service.name: "airgap-secops agent", service.state: stopped}
+  - events:
+      - {kind: edr.process, source: agent, action: process_start, host: WS-FIN-07, process.command_line: "sc.exe config airgap-agent start= disabled"}
+  - events:
+      - {kind: edr.process, source: agent, action: process_start, host: WS-FIN-07, process.command_line: "taskkill /f /im airgap-agent.exe"}
+  - fires: 0
+    events:
+      - {kind: edr.audit, source: agent, action: agent_shutdown, host: WS-FIN-07}
+  - fires: 0
+    events:
+      - {kind: edr.audit, source: http, action: agent_stopping, host: WS-FIN-07}

@@ -1,0 +1,34 @@
+{
+  "@timestamp": "2026-12-15T09:09:58.000Z",
+  "agent": {"type": "winlogbeat", "version": "8.17.0", "id": "5f8c1e0a-0000-4b4b-8c8c-0123456789ab"},
+  "event": {"kind": "event", "code": "4625", "provider": "Microsoft-Windows-Security-Auditing", "outcome": "failure", "action": "logon-failed"},
+  "host": {"name": "WS-FIN-07.corp.example"},
+  "message": "An account failed to log on.",
+  "winlog": {
+    "channel": "Security",
+    "provider_name": "Microsoft-Windows-Security-Auditing",
+    "computer_name": "WS-FIN-07.corp.example",
+    "event_id": "4625",
+    "record_id": 52003,
+    "keywords": ["Audit Failure"],
+    "process": {"pid": 812, "thread": {"id": 900}},
+    "logon": {"type": "Network", "failure": {"reason": "Unknown user name or bad password.", "status": "This is either due to a bad username or authentication information", "sub_status": "User logon with misspelled or bad password"}},
+    "event_data": {
+      "SubjectUserSid": "S-1-5-18",
+      "SubjectUserName": "WS-FIN-07$",
+      "SubjectDomainName": "CORP",
+      "TargetUserSid": "S-1-0-0",
+      "TargetUserName": "administrator",
+      "TargetDomainName": "CORP",
+      "Status": "0xc000006d",
+      "SubStatus": "0xc000006a",
+      "LogonType": "3",
+      "LogonProcessName": "NtLmSsp ",
+      "AuthenticationPackageName": "NTLM",
+      "WorkstationName": "KALI",
+      "ProcessName": "-",
+      "IpAddress": "198.51.100.23",
+      "IpPort": "51544"
+    }
+  }
+}

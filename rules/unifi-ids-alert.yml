@@ -1,0 +1,27 @@
+id: unifi-ids-alert
+title: UniFi intrusion detection alert
+description: >
+  The UniFi gateway's intrusion detection flagged traffic as malicious (a scan, exploit
+  attempt or known-bad signature). The gateway sees the whole network edge, so its verdict
+  is worth a look even when the traffic was blocked.
+severity: high
+risk: 35
+techniques:
+  - {id: T1190, tactic: initial-access}
+kind: stream
+detection:
+  ids:
+    kind: unifi
+    action: ids_alert
+  by_text:
+    kind: unifi
+    message|re: "(?i)\\b(ids|ips)\\b.*\\b(alert|block)|\\bET (SCAN|MALWARE|TROJAN|EXPLOIT|CNC)\\b"
+  condition: ids or by_text
+tests:
+  - events:
+      - {kind: unifi, action: ids_alert, src_ip: 203.0.113.7, message: "IDS Alert: ET SCAN Nmap"}
+  - events:
+      - {kind: unifi, src_ip: 203.0.113.7, message: "IPS Alert 1: Potentially Bad Traffic ET MALWARE Win32 CnC"}
+  - fires: 0
+    events:
+      - {kind: unifi, action: connection_blocked, message: "DROP IN=eth0"}

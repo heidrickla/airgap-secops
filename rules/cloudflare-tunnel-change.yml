@@ -1,0 +1,23 @@
+id: cloudflare-tunnel-change
+title: Cloudflare tunnel created, changed or deleted
+description: >
+  A Cloudflare tunnel or its configuration changed. The tunnel decides which internal
+  services are published to the internet; a new route or a new tunnel connector is a new
+  way in that no firewall on the estate sees.
+severity: high
+risk: 45
+techniques:
+  - {id: T1572, tactic: command-and-control}
+  - {id: T1133, tactic: initial-access}
+kind: stream
+detection:
+  change:
+    kind: cloudflare
+    cloudflare.event: tunnel_change
+  condition: change
+tests:
+  - events:
+      - {kind: cloudflare, action: config_change, host: cloudflare, user: alice@example.com, cloudflare.event: tunnel_change, cloudflare.resource_type: cfd_tunnel}
+  - fires: 0
+    events:
+      - {kind: cloudflare, action: config_change, host: cloudflare, cloudflare.event: dns_change}

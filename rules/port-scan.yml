@@ -1,0 +1,48 @@
+id: port-scan
+title: Port scan
+description: >
+  One address touched many different destination ports in a minute. Scanners map which
+  services a host exposes before choosing what to attack, so this is early warning for an
+  intrusion, or a sign that an internal host is being used for discovery.
+severity: medium
+risk: 25
+techniques:
+  - {id: T1046, tactic: discovery}
+  - {id: T1595, tactic: reconnaissance}
+kind: stream
+detection:
+  dropped:
+    kind: [nftables, iptables, unifi]
+    action: connection_blocked
+  condition: dropped
+threshold:
+  count: 20
+  within: 1m
+  by: [src_ip]
+  distinct: dst_port
+tests:
+  - events:
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 1, _repeat: 1}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 2}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 3}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 4}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 5}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 6}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 7}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 8}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 9}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 10}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 11}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 12}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 13}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 14}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 15}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 16}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 17}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 18}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 19}
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_ip: 10.0.0.2, dst_port: 20}
+  - name: one port hammered is not a scan
+    fires: 0
+    events:
+      - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.50, dst_port: 22, _repeat: 50}

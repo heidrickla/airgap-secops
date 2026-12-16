@@ -1,0 +1,50 @@
+id: new-device-beaconing
+name: New device beaconing to a known-bad address
+description: When a device on the network beacons to an address threat intel lists as bad, looks both ends up and asks an analyst to block the device at the UniFi gateway for 60 minutes. Once approved it blocks the client (phones, IoT and consoles cannot run an agent, so the network is where they are contained), makes the incident an active case and records both. The block lifts itself after 60 minutes; Release now on the Containment page ends it sooner.
+enabled: true
+trigger:
+  type: alert
+  rule_ids: [ndr.beacon]
+steps:
+  - id: lookup
+    kind: enrich
+    kinds: [ip]
+    next: known_bad
+  - id: known_bad
+    kind: condition
+    expr: steps.lookup.hits > 0
+    then: approve_block
+    else: not_known_note
+  - id: approve_block
+    kind: approve
+    prompt: 'Block {{alert.entities.0.value}} at the UniFi gateway for 60 minutes? It beacons to {{alert.entities.1.value}}, which threat intel lists as bad. The block lifts itself afterwards.'
+    on_reject: declined_note
+    next: block
+  - id: block
+    kind: action
+    connector: unifi
+    action: block_client
+    params:
+      ip: '{{alert.entities.0.value}}'
+      minutes: 60
+      alert: '{{alert.id}}'
+      incident: '{{incident.id}}'
+      run: '{{run.id}}'
+      author: 'playbook:{{run.playbook}}'
+      reason: 'Beaconing to {{alert.entities.1.value}}, listed as bad by threat intel'
+    next: open_case
+  - id: open_case
+    kind: set
+    severity: high
+    status: active
+    add_tags: [contained, beaconing]
+    next: blocked_note
+  - id: blocked_note
+    kind: note
+    text: 'Blocked {{alert.entities.0.value}} ({{steps.block.response.containment.label}}, {{steps.block.response.containment.mac}}) at UniFi for 60 minutes; it is lifted automatically. The incident is now an active case.'
+  - id: declined_note
+    kind: note
+    text: 'An analyst declined to block {{alert.entities.0.value}}.'
+  - id: not_known_note
+    kind: note
+    text: 'Neither end of the beacon from {{alert.entities.0.value}} is known to threat intel; nothing was blocked.'

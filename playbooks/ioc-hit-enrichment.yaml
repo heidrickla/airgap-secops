@@ -1,0 +1,37 @@
+id: ioc-hit-enrichment
+name: IOC hit enrichment
+description: Looks up every entity of an indicator-match alert in intel and assets, raises the incident to high when intel confirms it, and tells Home Assistant.
+enabled: true
+trigger:
+  type: alert
+  rule_ids: [ioc-ip-contact, dns-ioc-domain, intel.retrohunt]
+steps:
+  - id: lookup
+    kind: enrich
+    next: confirmed
+  - id: confirmed
+    kind: condition
+    expr: steps.lookup.hits > 0
+    then: raise
+    else: unconfirmed_note
+  - id: raise
+    kind: set
+    severity: high
+    add_tags: [ioc, confirmed]
+    next: context
+  - id: context
+    kind: query
+    query: 'host="{{entities.host.0}}" | stats count by kind, action | sort -count | head 10'
+    range: -24h
+    next: summary
+  - id: summary
+    kind: note
+    text: '{{steps.lookup.hits}} entities matched threat intel. Activity on {{entities.host.0}} in the last 24 hours is attached to the run.'
+    next: tell
+  - id: tell
+    kind: notify
+    connector: home-assistant
+    message: 'IOC match on {{entities.host.0}} (incident {{incident.number}})'
+  - id: unconfirmed_note
+    kind: note
+    text: 'No entity matched threat intel on lookup; the indicator may have expired.'

@@ -1,0 +1,22 @@
+id: vault-broker-new-operation
+title: Broker operation never seen for this client
+description: >
+  A broker client ran an operation it has never run before. Each agent and key settles into
+  a small set of operations; one that suddenly asks for a different secret path, a mint or a
+  revoke is either new work or a stolen identity exploring what it can reach.
+severity: medium
+risk: 25
+techniques:
+  - {id: T1555, tactic: credential-access}
+kind: stream
+detection:
+  first:
+    kind: vault-broker
+    crown.new_op: "true"
+  condition: first
+tests:
+  - events:
+      - {kind: vault-broker, action: operation_start, host: vault, vault.client: "key:agent", vault.op: forge.token.mint, crown.new_op: "true"}
+  - fires: 0
+    events:
+      - {kind: vault-broker, action: operation_start, host: vault, vault.client: "key:agent", vault.op: forge.version}

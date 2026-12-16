@@ -1,0 +1,19 @@
+[package]
+name = "secops-query"
+description = "The airgap-secops pipe query language over secops-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+secops-core.workspace = true
+secops-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+proptest.workspace = true
+uuid.workspace = true

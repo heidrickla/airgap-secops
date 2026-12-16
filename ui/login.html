@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>airgap-secops sign in</title>
+<link rel="stylesheet" href="airgap-theme/theme.css">
+<link rel="stylesheet" href="app.css">
+<script src="airgap-theme/theme.js"></script>
+</head>
+<body>
+<div class="scan"></div>
+<div class="wrap login-wrap">
+  <form id="login" class="card login-card" autocomplete="on">
+    <div class="logo">
+      <svg width="34" height="34" viewBox="0 0 34 34" fill="none" aria-hidden="true"><path d="M17 2 31 9v9c0 7.5-6 12.5-14 14C9 30.5 3 25.5 3 18V9z" stroke="var(--cyan)" stroke-width="1.6"/><path d="M11 17.5l4 4 8-9" stroke="var(--teal)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div><b>AIRGAP SECOPS</b><span>SIGN IN</span></div>
+    </div>
+    <div id="msg" class="banner error" hidden></div>
+    <label class="field">Username<input name="username" autocomplete="username" required autofocus></label>
+    <label class="field">Password<input name="password" type="password" autocomplete="current-password" required></label>
+    <div class="btns"><button class="primary" type="submit">Sign in</button><button type="button" class="ghost" data-theme-toggle>Light theme</button></div>
+  </form>
+</div>
+<script type="module" src="login.js"></script>
+</body>
+</html>

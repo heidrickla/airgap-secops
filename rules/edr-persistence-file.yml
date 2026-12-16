@@ -1,0 +1,51 @@
+id: edr-persistence-file
+title: Startup file created or changed
+description: >
+  A systemd unit or a shell startup file was created, changed or renamed into place. Both run
+  code again at boot or at the next login, so attackers use them to survive a reboot; package
+  installs and administrators also touch them, so check who made the change.
+severity: medium
+risk: 30
+techniques:
+  - {id: T1543.002, tactic: persistence}
+  - {id: T1546.004, tactic: persistence}
+kind: stream
+detection:
+  file_change:
+    kind: edr.file
+    action: [file_create, file_modify]
+  renamed:
+    kind: edr.file
+    action: file_rename
+  unit_path:
+    file.path|startswith: [/etc/systemd/system/, /usr/lib/systemd/system/, /lib/systemd/system/]
+  user_unit_path:
+    file.path|contains: /.config/systemd/user/
+  rc_path:
+    file.path|startswith: [/etc/profile, /etc/bash.bashrc, /etc/bashrc, /etc/zsh/]
+  user_rc:
+    file.path|endswith: [/.bashrc, /.bash_profile, /.profile, /.zshrc]
+  unit_target:
+    file.target_path|startswith: [/etc/systemd/system/, /usr/lib/systemd/system/, /lib/systemd/system/]
+  user_unit_target:
+    file.target_path|contains: /.config/systemd/user/
+  rc_target:
+    file.target_path|startswith: [/etc/profile, /etc/bash.bashrc, /etc/bashrc, /etc/zsh/]
+  user_rc_target:
+    file.target_path|endswith: [/.bashrc, /.bash_profile, /.profile, /.zshrc]
+  condition: (file_change and (unit_path or user_unit_path or rc_path or user_rc)) or (renamed and (unit_target or user_unit_target or rc_target or user_rc_target))
+tests:
+  - events:
+      - {kind: edr.file, source: agent, action: file_create, host: web1, file.path: /etc/systemd/system/update.service}
+  - events:
+      - {kind: edr.file, source: agent, action: file_modify, host: web1, file.path: /home/bob/.bashrc}
+  - events:
+      - {kind: edr.file, source: agent, action: file_rename, host: web1, file.path: /tmp/x, file.target_path: /etc/profile.d/x.sh}
+  - events:
+      - {kind: edr.file, source: agent, action: file_create, host: web1, file.path: /home/bob/.config/systemd/user/sync.service}
+  - fires: 0
+    events:
+      - {kind: edr.file, source: agent, action: file_modify, host: web1, file.path: /var/log/syslog}
+  - fires: 0
+    events:
+      - {kind: edr.file, source: agent, action: file_delete, host: web1, file.path: /etc/systemd/system/old.service}

@@ -1,0 +1,31 @@
+[package]
+name = "secops-intel"
+description = "Threat intelligence for airgap-secops: indicators with scores and sightings, feeds, the STIX knowledge graph, hunts, TAXII, MISP, warninglists and vulnerability intelligence"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+secops-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
+ipnet.workspace = true
+csv.workspace = true
+tracing.workspace = true
+secops-query.workspace = true
+secops-store.workspace = true
+uuid = { workspace = true, features = ["v4", "v5"] }
+reqwest = { workspace = true, features = ["blocking"] }
+rand.workspace = true
+sha2.workspace = true
+hex.workspace = true
+base64.workspace = true
+yara-x.workspace = true
+md-5.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

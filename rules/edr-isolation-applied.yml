@@ -1,0 +1,26 @@
+id: edr-isolation-applied
+title: Host isolated from the network
+description: >
+  A host was cut off from the network except for the SOC, by a response action that finished
+  successfully. This is expected when an analyst ordered it, but an isolation nobody ordered
+  is a host firewall change and may be an attacker or a mistake.
+severity: low
+risk: 5
+techniques:
+  - {id: T1562.004, tactic: defense-evasion}
+kind: stream
+detection:
+  selection:
+    kind: edr.response
+    response.action: isolate
+    response.status: done
+  condition: selection
+tests:
+  - events:
+      - {kind: edr.response, source: server, action: response_done, host: web1, response.action: isolate, response.status: done}
+  - fires: 0
+    events:
+      - {kind: edr.response, source: server, action: response_failed, host: web1, response.action: isolate, response.status: failed}
+  - fires: 0
+    events:
+      - {kind: edr.response, source: server, action: response_done, host: web1, response.action: release, response.status: done}

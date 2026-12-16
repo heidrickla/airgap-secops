@@ -1,0 +1,346 @@
+# airgap-secops configuration for the soc server; install.sh puts it at
+# /etc/airgap-secops/config.toml. Paths match install.sh. Secrets live in their
+# own files (mode 0640, root:airgap-secops), never in this file.
+
+data_dir = "/srv/airgap-secops/data"
+ui_dir = "/usr/local/share/airgap-secops/ui"
+# Days of events kept; older days are dropped every six hours.
+retention_days = 30
+
+[web]
+bind = "0.0.0.0:443"
+# Without cert and key the server makes a self-signed pair in data_dir.
+cert = "/etc/airgap-secops/tls/cert.pem"
+key = "/etc/airgap-secops/tls/key.pem"
+session_hours = 12
+
+[ingest]
+syslog_udp = "0.0.0.0:514"
+syslog_tcp = "0.0.0.0:1514"
+gelf_udp = "0.0.0.0:12201"
+gelf_tcp = "0.0.0.0:12201"
+# Bearer token for POST /api/ingest; without it HTTP ingest is off.
+http_token_file = "/etc/airgap-secops/ingest.token"
+# pipeline = "/etc/airgap-secops/pipeline.yml"
+# assets = "/etc/airgap-secops/assets.yml"
+
+[graylog]
+# Graylog serves HTTPS with a certificate from the homelab CA (deploy/README.md).
+url = "https://10.0.10.62"
+token_file = "/etc/airgap-secops/graylog.token"
+poll_seconds = 10
+ca_file = "/etc/airgap-secops/graylog-ca.pem"
+
+[detect]
+rules_dir = "/usr/local/share/airgap-secops/rules"
+playbooks_dir = "/usr/local/share/airgap-secops/playbooks"
+# Risk score at which an entity raises a risk threshold alert.
+risk_threshold = 100
+
+[intel]
+# Feed files dropped here (one folder per feed) are imported every scan.
+inbox = "/srv/airgap-secops/intel/inbox"
+scan_seconds = 60
+# Remote feed subscriptions (Intel page, Feeds tab). Off: nothing is fetched until this is
+# true and a feed is enabled there.
+feeds_enabled = false
+# Indicators scoring below this (0 to 99) are kept but do not match events.
+score_floor = 20
+# Feed downloads through a proxy, if the host has no direct route out.
+# proxy = "http://proxy.example:3128"
+fetch_timeout_seconds = 120
+
+[edr]
+# Endpoint agents (deploy/agent/) enroll, report and take response actions
+# over /api/agent/* on this server's HTTPS port.
+enabled = true
+# Collected files, triage bundles and pcaps, named by sha256.
+files_dir = "/srv/airgap-secops/data/agent-files"
+max_file_bytes = 268435456
+# An agent silent this long raises one "Agent offline" alert.
+offline_seconds = 180
+# Days of process storyline kept.
+storyline_days = 7
+
+[ndr]
+# NetFlow v5/v9 and IPFIX collector; the UDM exports IPFIX to port 2055.
+netflow = false
+netflow_udp = "0.0.0.0:2055"
+# Scale flow counts by this sampling (1 in N); 0 takes what the exporter announces.
+netflow_sample_rate = 0
+# Local networks; the private ranges when empty.
+home_nets = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"]
+# Never scored as beacons or new destinations: NTP servers, the SOC itself.
+known_good = []
+known_good_ports = [53, 67, 68, 123, 137, 138, 1900, 5353, 5355]
+
+[ndr.thresholds]
+learning_days = 7
+beacon_min_connections = 10
+beacon_score = 80
+dns_unique_subdomains = 150
+scan_hosts = 64
+scan_ports = 100
+outbound_min_mb = 500
+
+[analyst]
+# The local AI analyst: summaries, next steps, explanations and plain-English
+# search from a model on the estate's network. Off until an operator turns it
+# on; nothing is sent anywhere while it is off.
+enabled = false
+# An OpenAI-compatible chat completions server (llama.cpp server, vLLM, Ollama's /v1).
+url = "http://127.0.0.1:8080/v1"
+model = "local"
+# The only origins the analyst may call; the server refuses to start when url is outside them.
+allowed_endpoints = []
+# Root-only file with a bearer key, for a server that wants one.
+# api_key_file = "/etc/airgap-secops/analyst.key"
+# PEM CA for an HTTPS model server.
+# ca_file = "/etc/airgap-secops/analyst-ca.pem"
+timeout_seconds = 120
+max_tokens = 1024
+temperature = 0.2
+stream = true
+# Model calls at once across all users; each user has one at a time.
+max_concurrent = 2
+# Characters of retrieved data a prompt may carry.
+max_context_chars = 48000
+# Extra request keys, e.g. for Qwen3 under vLLM or llama.cpp:
+# [analyst.extra_body.chat_template_kwargs]
+# enable_thinking = false
+
+[integrity]
+# Tamper evidence (docs/INTEGRITY.md): the audit log, alerts, incident changes and each
+# sealed event day are hash-chained; every checkpoint_minutes each chain head is signed
+# and sent to the witnesses, and every verify_minutes everything is checked.
+enabled = true
+# Root-only ed25519 key that install.sh makes once; systemd hands it to the service
+# (LoadCredential in airgap-secops.service).
+key_file = "/etc/airgap-secops/integrity.key"
+# Its public key, beside this file: copy it off the box and keep it.
+public_key_file = "/etc/airgap-secops/integrity.pub"
+checkpoint_minutes = 15
+verify_minutes = 60
+# Checkpoints go to Graylog's GELF TCP input; on because [graylog] is set.
+graylog_witness = true
+graylog_gelf = "10.0.10.62:12201"
+# A second witness on another disk or an NFS mount; also add its folder to
+# ReadWritePaths in airgap-secops.service.
+# witness_file = "/mnt/witness/airgap-secops.checkpoints"
+
+[unifi]
+# Network containment of clients that cannot run an agent (phones, IoT, consoles)
+# through the UniFi Network application on the UDM. Off: nothing talks to UniFi.
+enabled = false
+url = "https://10.0.10.1"
+site = "default"
+# A local API key (UniFi Network, Integrations) in a file only root and the
+# service's group can read. Or username plus password_file for a local admin.
+api_key_file = "/etc/airgap-secops/unifi.key"
+# The UDM's certificate is self-signed: pin its SHA-256, or name a CA file.
+# tls_sha256 = "<64 hex digits>"
+# ca_file = "/etc/airgap-secops/unifi-ca.pem"
+timeout_seconds = 10
+# Expiry offered first in the Contain dialog and used by playbooks that name none.
+default_minutes = 60
+max_minutes = 10080
+# Quarantine moves a client to this UniFi network (its _id); off while unset.
+# quarantine_network_id = "<network id>"
+# Fixed addresses handed out in the quarantine network; empty uses a network override.
+quarantine_ips = []
+# Never contained, besides the gateway, switches, access points, this server and
+# the console, which are protected by themselves.
+protected_macs = []
+protected_ips = []
+# The administrator's own devices (phone, laptop).
+admin_macs = []
+# Blackholing outside addresses (needs api_key_file: the Integration API takes API
+# keys only). Never blackholed besides private, CGNAT, loopback, link-local and
+# multicast ranges, /etc/resolv.conf's resolvers, the intel feed and Graylog hosts
+# and the gateway's WAN side: these lists, addresses, CIDRs or host names.
+never_blackhole = []
+resolvers = []
+ntp_servers = []
+# Cloudflare's published ranges are refused unless this is true: the estate's
+# tunnels and public DNS run through them.
+allow_cloudflare = false
+
+[sigma]
+# SigmaHQ release archives (sigma_all_rules.zip, a tar.gz of the rules tree) or single rule
+# files dropped here are imported once each; the Detections page imports uploads too.
+inbox = "/srv/airgap-secops/sigma/inbox"
+scan_seconds = 300
+# An extension of the built-in logsource and field mapping (sigma-mapping.yaml shape).
+# mapping_file = "/etc/airgap-secops/sigma-mapping.yaml"
+
+[crown]
+# Crown-jewel sources (docs/CROWN.md): the vault broker and its store, the
+# forge, vCenter and ESXi, Home Assistant, Cloudflare and the Linux hosts.
+# Days each first-seen baseline (certificates, operations, login addresses)
+# learns before it reports anything new.
+learning_days = 7
+# Working hours in local time; vault, console, shell and admin access outside
+# them is marked crown.off_hours. Unset marks nothing.
+# work_hours = "07-23"
+# utc_offset_minutes = 0
+# Vaultwarden accounts the broker signs in as; any other store login, or one
+# from off the vault VM, raises "read outside the broker".
+broker_accounts = []
+# VMs, as vCenter names them, whose power, snapshot and console events alert.
+sensitive_vms = []
+# Hosts, as events name them, whose authorized_keys and systemd units are watched.
+crown_hosts = []
+# Seconds a source may stay quiet before "Crown-jewel log source went silent";
+# defaults are in docs/CROWN.md.
+# expected_seconds = { forge = 3600 }
+# Sources not watched for silence.
+ignore = []
+
+# vCenter's event API, pulled over HTTPS. Off: nothing is read or called.
+[crown.vcenter]
+enabled = false
+url = "https://vcsa.example"
+# One line, user:password, for a read-only vCenter account (docs/CROWN.md).
+token_file = "/etc/airgap-secops/vcenter.credentials"
+# ca_file = "/etc/airgap-secops/vcenter-ca.pem"
+poll_seconds = 60
+
+# Cloudflare Access requests and the account audit log. Off: nothing is read or called.
+[crown.cloudflare]
+enabled = false
+account_id = "00000000000000000000000000000000"
+# An API token with Access: Audit Logs Read and Account Settings Read.
+token_file = "/etc/airgap-secops/cloudflare.token"
+poll_seconds = 300
+access = true
+audit = true
+
+[deception]
+# Decoy listeners on agents and honeytokens (docs/DESIGN-DECEPTION.md). Nothing
+# reaches outside: decoys run only on agents an admin gives them to.
+enabled = true
+# A zone nothing legitimate resolves, for canary DNS names; empty: no DNS tokens.
+# Sensors must see the lookups (the NDR sensor, Zeek or Suricata DNS logs).
+dns_zone = ""
+# The URL this server is reached at, for canary URLs and documents; empty: no
+# URL tokens, and /api/deception/t/ records nothing.
+url_base = ""
+# Days of touch history kept.
+touch_days = 365
+
+[validation]
+# Detection validation. Emulation runs only on agents whose own policy sets
+# emulate.enabled; nothing here reaches outside the box.
+# A folder of red-team console engagement workspaces (engagement.json and
+# tool-runs/) to import as runs finish; unset, imports are by upload only.
+# redteam_dir = "/srv/airgap-secops/redteam"
+redteam_scan_minutes = 10
+# Minutes a check waits for alerts after its test or step.
+window_minutes = 10
+
+[noise]
+# Ingest filters, alert suppression and throttling (the Noise page). Known-good
+# tags are added either way. Nothing here reaches outside the server.
+# (Beacon alerts are held while the network analytics learn: see
+# hold_beacons_while_learning under [ndr.thresholds], on by default.)
+enabled = true
+# Installs the shipped filters once; only the systemd user-session socket
+# aggregate is on. ARP and broadcast aggregates come disabled for a dry run first.
+install_defaults = true
+# One open alert per rule and entities per window, for rules without their own
+# throttle; 0 is none.
+throttle_default_seconds = 0
+# False-positive incidents on one rule and entity before a suppression is suggested.
+suggest_min_false_positives = 3
+dry_run_max_events = 200000
+# Days of hourly filter hit and volume counters kept.
+keep_days = 30
+
+[notify]
+# Email alerting for active malicious activity. Off until a relay is chosen;
+# nothing leaves the box while this is false.
+enabled = false
+# Links in a mail point here.
+base_url = "https://secops.example"
+# First-start seed for the recipient lists; the Notifications page edits them after.
+recipients = []
+critical_recipients = []
+# Mutes for testing: the length when none is given, and the most any may last.
+mute_default_minutes = 60
+mute_max_minutes = 1440
+# Queued mails kept (oldest non-urgent dropped past it), attempts per mail, days of log.
+outbox_max = 1000
+max_attempts = 8
+log_days = 30
+
+# The relay, for example smtp.gmail.com with an app password. Uncomment and
+# fill in at deploy time. security is starttls (port 587, refused if the server
+# does not offer it), tls (port 465), or plain, allowed only on loopback.
+# The password file must be readable by its owner only (0600 or 0400).
+#[notify.smtp]
+#host = "smtp.gmail.com"
+#port = 587
+#security = "starttls"
+#username = "secops@example.org"
+#password_file = "/etc/airgap-secops/smtp.password"
+#from = "airgap-secops <secops@example.org>"
+#ca_file = "/etc/airgap-secops/smtp-ca.pem"
+#timeout_seconds = 30
+
+[geo]
+# IP geolocation from MaxMind-format databases on disk (docs/GEO.md). Drop DB-IP's
+# "IP to City Lite" and "IP to ASN Lite" (.mmdb or .mmdb.gz), or MaxMind GeoLite2 City
+# and ASN, into this folder, or upload them on the Admin page; refresh monthly.
+inbox = "/srv/airgap-secops/geo"
+# Add source.geo.*, src_geo.*, src_as.* and the like to events at ingest.
+enrich = true
+# Address fields to enrich beyond src_ip, dst_ip, source.ip, destination.ip, client.ip, server.ip.
+fields = []
+# Off: the admin page cannot download anything. On: an admin can fetch DB-IP's Lite files,
+# through intel.proxy when one is set.
+fetch_enabled = false
+
+# Where this network is, so the Traffic map draws outbound traffic from here.
+# [geo.home]
+# lat = 47.61
+# lon = -122.33
+# country = "US"
+
+[geo.detect]
+# Inbound connections and logins from these countries are tagged geo:denied-country
+# (rule geo-denied-country). ISO codes, for example ["KP", "IR"].
+deny_countries = []
+# A host's first traffic to a new country (rule geo-new-country), after it has been learned
+# for new_country_learning_days. Off: CDNs and clouds move between countries; tune first.
+new_country = false
+new_country_learning_days = 7
+# Two logins of one user further apart than this speed allows (rule geo-impossible-travel).
+# Off: VPN and mobile users trip it; check who uses them first.
+impossible_travel = false
+travel_max_speed_kmh = 900.0
+travel_min_distance_km = 500.0
+# Hosting and VPN networks, and the hosts (names, addresses or CIDRs) that should not reach
+# them (rule geo-hosting-asn). Nothing is tagged until hosting_watch lists a host.
+hosting_asns = [14061, 16276, 24940, 63949, 20473, 51167, 9009, 60781, 212238, 136787]
+hosting_orgs = ["vpn", "hosting", "datacamp", "m247", "contabo"]
+hosting_watch = []
+
+[updates]
+# Patching and signed release bundles (deploy/update/README.md). Bundles must be signed by the
+# release key pinned here at install; there is no setting that turns that check off.
+public_key_file = "/etc/airgap-secops/release.pub"
+# Verified bundles, named by sha256.
+bundles_dir = "/srv/airgap-secops/updates/bundles"
+# Drop .agb files here (USB, scp) to load them without the web page.
+inbox = "/srv/airgap-secops/updates/inbox"
+# The token every appliance's airgap-update helper presents; root-only on each box.
+appliance_token_file = "/etc/airgap-secops/appliance.token"
+# Requests for the helper on this box (patch now, self-update), and its answers.
+requests_dir = "/srv/airgap-secops/updates/requests"
+status_dir = "/srv/airgap-secops/updates/status"
+# Optional release fetch from an internal mirror; reaches outside the box, so off.
+# fetch_url = "https://mirror.secops.example/airgap-secops"
+fetch_hours = 24
+max_bundle_mb = 1024
+# An appliance silent this long counts as a missing heartbeat (the helper runs hourly).
+checkin_stale_minutes = 180

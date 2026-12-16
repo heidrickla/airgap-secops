@@ -1,0 +1,12 @@
+[
+ {"name": "AVG-1", "packages": ["openssl"], "status": "Fixed", "severity": "High", "type": "arbitrary code execution",
+  "affected": "3.3.1-1", "fixed": "3.3.2-1", "ticket": null, "issues": ["CVE-2024-0001"], "advisories": ["ASA-1"]},
+ {"name": "AVG-2", "packages": ["xz"], "status": "Fixed", "severity": "Medium", "type": "arbitrary code execution",
+  "affected": "5.6.1-1", "fixed": "5.6.1-3", "ticket": null, "issues": ["CVE-2024-3094"], "advisories": []},
+ {"name": "AVG-3", "packages": ["curl"], "status": "Fixed", "severity": "Critical", "type": "denial of service",
+  "affected": "8.10.0-1", "fixed": "8.11.0-1", "ticket": null, "issues": ["CVE-2024-0003"], "advisories": []},
+ {"name": "AVG-4", "packages": ["glibc"], "status": "Not affected", "severity": "Unknown", "type": "unknown",
+  "affected": "2.40-1", "fixed": null, "ticket": null, "issues": ["CVE-2024-0004"], "advisories": []},
+ {"name": "AVG-5", "packages": ["vim"], "status": "Vulnerable", "severity": "Low", "type": "denial of service",
+  "affected": "9.1.0000-1", "fixed": null, "ticket": null, "issues": ["CVE-2024-0005"], "advisories": []}
+]

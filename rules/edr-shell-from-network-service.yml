@@ -1,0 +1,32 @@
+id: edr-shell-from-network-service
+title: Shell started by a network service
+description: >
+  A database, mail, file-sharing or name service started a command shell. These daemons do not
+  normally run shells, so this usually means someone exploited the service or abused a feature
+  such as a database command execution function. Web servers are covered by their own rule.
+severity: high
+risk: 50
+techniques:
+  - {id: T1190, tactic: initial-access}
+  - {id: T1059.004, tactic: execution}
+  - {id: T1210, tactic: lateral-movement}
+kind: stream
+detection:
+  shell:
+    kind: edr.process
+    action: process_start
+    process: [sh, bash, dash, zsh, ash, ksh]
+  service_parent:
+    process.parent.name: [postgres, mysqld, mariadbd, redis-server, mongod, smbd, vsftpd, proftpd, named, dnsmasq, exim, exim4, smtpd, dovecot, java]
+  condition: shell and service_parent
+tests:
+  - events:
+      - {kind: edr.process, source: agent, action: process_start, host: db1, process: sh, process.parent.name: postgres, process.command_line: "sh -c id"}
+  - events:
+      - {kind: edr.process, source: agent, action: process_start, host: mail1, process: bash, process.parent.name: smtpd}
+  - fires: 0
+    events:
+      - {kind: edr.process, source: agent, action: process_start, host: db1, process: bash, process.parent.name: sshd}
+  - fires: 0
+    events:
+      - {kind: edr.process, source: agent, action: process_start, host: db1, process: psql, process.parent.name: postgres}

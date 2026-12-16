@@ -1,0 +1,30 @@
+[package]
+name = "secops-ingest"
+description = "Listeners, Graylog puller, parsers, pipeline and enrichment for airgap-secops"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+secops-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+rusqlite.workspace = true
+regex.workspace = true
+uuid.workspace = true
+flate2.workspace = true
+ipnet.workspace = true
+reqwest.workspace = true
+# XML for the vCenter SOAP event connector; already in the lock through yara-x.
+roxmltree = "0.21"
+secops-winlog = { path = "../secops-winlog" }
+
+[dev-dependencies]
+axum.workspace = true
+proptest.workspace = true
+tempfile.workspace = true

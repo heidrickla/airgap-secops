@@ -1,0 +1,20 @@
+[package]
+name = "secops-playbook"
+description = "Playbooks for airgap-secops: YAML and graph model, runner, approvals, connectors"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+secops-core.workspace = true
+rusqlite.workspace = true
+rhai.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+thiserror.workspace = true
+time.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]

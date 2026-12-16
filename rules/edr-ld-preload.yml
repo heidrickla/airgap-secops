@@ -1,0 +1,29 @@
+id: edr-ld-preload
+title: ld.so.preload created or changed
+description: >
+  The file /etc/ld.so.preload names a library that every program loads first. Almost no
+  system uses it, and rootkits use it to hide processes and files or to steal credentials, so
+  any change to it should be treated as hostile until explained.
+severity: high
+risk: 50
+techniques:
+  - {id: T1574.006, tactic: persistence}
+kind: stream
+detection:
+  direct:
+    kind: edr.file
+    action: [file_create, file_modify]
+    file.path: /etc/ld.so.preload
+  renamed:
+    kind: edr.file
+    action: file_rename
+    file.target_path: /etc/ld.so.preload
+  condition: direct or renamed
+tests:
+  - events:
+      - {kind: edr.file, source: agent, action: file_create, host: web1, file.path: /etc/ld.so.preload}
+  - events:
+      - {kind: edr.file, source: agent, action: file_rename, host: web1, file.path: /tmp/p, file.target_path: /etc/ld.so.preload}
+  - fires: 0
+    events:
+      - {kind: edr.file, source: agent, action: file_modify, host: web1, file.path: /etc/ld.so.conf}

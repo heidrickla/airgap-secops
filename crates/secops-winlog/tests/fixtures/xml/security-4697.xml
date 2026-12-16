@@ -1,0 +1,29 @@
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Security-Auditing" Guid="{54849625-5478-4994-A5BA-3E3B0328C30D}" />
+    <EventID>4697</EventID>
+    <Version>1</Version>
+    <Level>0</Level>
+    <Task>12289</Task>
+    <Opcode>0</Opcode>
+    <Keywords>0x8020000000000000</Keywords>
+    <TimeCreated SystemTime="2026-12-15T09:22:00.0000000Z" />
+    <EventRecordID>52010</EventRecordID>
+    <Correlation />
+    <Execution ProcessID="812" ThreadID="900" />
+    <Channel>Security</Channel>
+    <Computer>WS-FIN-07.corp.example</Computer>
+    <Security />
+  </System>
+  <EventData>
+    <Data Name="SubjectUserSid">S-1-5-21-1004336348-1177238915-682003330-500</Data>
+    <Data Name="SubjectUserName">admin.bob</Data>
+    <Data Name="SubjectDomainName">CORP</Data>
+    <Data Name="SubjectLogonId">0xd0c0b0</Data>
+    <Data Name="ServiceName">UpdSvc</Data>
+    <Data Name="ServiceFileName">C:\Users\Public\upd.exe -svc</Data>
+    <Data Name="ServiceType">0x10</Data>
+    <Data Name="ServiceStartType">2</Data>
+    <Data Name="ServiceAccount">LocalSystem</Data>
+  </EventData>
+</Event>

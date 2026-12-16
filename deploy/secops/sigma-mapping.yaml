@@ -1,0 +1,857 @@
+# How Sigma rules meet airgap-secops events: each Sigma logsource maps onto the
+# event kinds that carry it, and each Sigma field name onto an event field
+# (docs/DESIGN-XDR.md, "Event contract"). This file is built into the server.
+# To extend it, copy the parts you change into your own file and name it as
+# `sigma.mapping_file` in config.toml: its `fields` add to and override the
+# ones below, and a logsource with the same `name` replaces the built-in one
+# (new names are added and tried first).
+#
+# A logsource entry matches a rule when product, category and service each
+# equal the rule's (case-insensitive). A key left out here means the rule must
+# not have it; "*" takes any value or none.
+#   kinds:  event kinds the rule runs on; empty means every event.
+#   where:  extra field tests, in the detection engine's selection form, that
+#           an event must pass as well (an action, a program name).
+#   fields: Sigma field name -> event field. A rule that names a field missing
+#           here is imported and compiled, but stays off by default.
+#   values: Sigma field -> Sigma value -> event value, for vocabularies that
+#           differ (Sysmon's Initiated "true" is the agent's "outbound").
+#   fallback: where a Sigma field not named in `fields` is read instead: the
+#           prefix the source keeps its raw record under. The Windows entries
+#           read `winlog.event_data.<Field>`, the event log record's own data,
+#           so a Sigma rule's Windows field names match as written.
+# Keyword selections (Sigma lists of plain words) search the event message.
+
+# Fields every logsource below understands.
+fields:
+  User: user
+  Hostname: host
+  ComputerName: host
+
+logsources:
+  # Endpoint agent (secops-agent): edr.* events.
+  - name: linux process creation
+    product: linux
+    category: process_creation
+    kinds: [edr.process]
+    where:
+      action: process_start
+    fields:
+      Image: process.executable
+      CommandLine: process.command_line
+      ParentImage: process.parent.executable
+      CurrentDirectory: process.cwd
+      ProcessId: process.pid
+      ParentProcessId: process.ppid
+      sha256: process.hash.sha256
+
+  - name: linux network connection
+    product: linux
+    category: network_connection
+    kinds: [edr.network]
+    where:
+      action: connection_open
+    fields:
+      Image: process.executable
+      DestinationIp: dst_ip
+      DestinationPort: destination.port
+      SourceIp: src_ip
+      SourcePort: source.port
+      Initiated: network.direction
+      Protocol: network.transport
+    values:
+      Initiated:
+        "true": outbound
+        "false": inbound
+
+  - name: linux file creation
+    product: linux
+    category: file_event
+    kinds: [edr.file]
+    where:
+      action: [file_create, file_modify]
+    fields:
+      TargetFilename: file.path
+      Image: process.executable
+
+  - name: linux file change
+    product: linux
+    category: file_change
+    kinds: [edr.file]
+    where:
+      action: file_modify
+    fields:
+      TargetFilename: file.path
+      Image: process.executable
+
+  - name: linux file deletion
+    product: linux
+    category: file_delete
+    kinds: [edr.file]
+    where:
+      action: file_delete
+    fields:
+      TargetFilename: file.path
+      Image: process.executable
+
+  - name: linux file rename
+    product: linux
+    category: file_rename
+    kinds: [edr.file]
+    where:
+      action: file_rename
+    fields:
+      SourceFilename: file.path
+      TargetFilename: file.target_path
+      Image: process.executable
+
+  # Linux logs through syslog, GELF or Graylog (secops-ingest parsers).
+  - name: linux auditd
+    product: linux
+    service: auditd
+    # The key=value parser reads audit lines; `exe` and `comm` land in `process`.
+    kinds: [kv]
+    where:
+      message|contains: "msg=audit("
+    fields:
+      type: type
+      key: key
+      exe: process
+      comm: process
+      SYSCALL: SYSCALL
+      syscall: syscall
+      a0: a0
+      a1: a1
+      a2: a2
+      a3: a3
+      a4: a4
+      a5: a5
+      a6: a6
+      a7: a7
+      name: name
+      nametype: nametype
+      cwd: cwd
+      uid: uid
+      euid: euid
+      auid: auid
+      gid: gid
+      unit: unit
+      proctitle: proctitle
+      success: success
+
+  - name: linux sshd
+    product: linux
+    service: sshd
+    kinds: [sshd]
+
+  - name: linux sudo
+    product: linux
+    service: sudo
+    kinds: [sudo]
+
+  - name: linux auth
+    product: linux
+    service: auth
+    kinds: [sshd, sudo, account]
+
+  - name: linux cron
+    product: linux
+    service: cron
+    kinds: []
+    where:
+      process: [cron, crond, CRON]
+
+  - name: linux syslog
+    product: linux
+    service: syslog
+    kinds: []
+    where:
+      source: [syslog, gelf, graylog]
+
+  - name: linux generic
+    product: linux
+    kinds: []
+    where:
+      source: [syslog, gelf, graylog]
+
+  # Windows event logs: the Windows agent (secops-agent on Windows), or
+  # Winlogbeat and NXLog through HTTP ingest, GELF or syslog. secops-winlog
+  # maps the records onto the edr.* kinds and keeps each record under
+  # winlog.* (channel, provider, event_id, record_id, event_data.*).
+  - name: windows process creation
+    product: windows
+    category: process_creation
+    kinds: [edr.process]
+    where:
+      action: process_start
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      Image: process.executable
+      CommandLine: process.command_line
+      ParentImage: process.parent.executable
+      ParentCommandLine: process.parent.command_line
+      ParentUser: process.parent.user
+      CurrentDirectory: process.cwd
+      User: user.qualified
+      IntegrityLevel: process.integrity_level
+      ProcessId: process.pid
+      ParentProcessId: process.ppid
+      ProcessGuid: process.entity_id
+      ParentProcessGuid: process.parent.entity_id
+      OriginalFileName: process.pe.original_file_name
+      Product: process.pe.product
+      Company: process.pe.company
+      Description: process.pe.description
+      FileVersion: process.pe.file_version
+      md5: process.hash.md5
+      sha1: process.hash.sha1
+      sha256: process.hash.sha256
+      Imphash: process.hash.imphash
+
+  - name: windows network connection
+    product: windows
+    category: network_connection
+    kinds: [edr.network]
+    where:
+      action: connection_open
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      Image: process.executable
+      User: user.qualified
+      DestinationIp: dst_ip
+      DestinationPort: destination.port
+      DestinationHostname: destination.domain
+      DestinationPortName: destination.port_name
+      SourceIp: src_ip
+      SourcePort: source.port
+      SourceHostname: source.domain
+      Initiated: network.direction
+      Protocol: network.transport
+    values:
+      Initiated:
+        "true": outbound
+        "false": inbound
+
+  - name: windows file event
+    product: windows
+    category: file_event
+    kinds: [edr.file]
+    where:
+      action: file_create
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      TargetFilename: file.path
+      Image: process.executable
+      User: user.qualified
+
+  - name: windows file change
+    product: windows
+    category: file_change
+    kinds: [edr.file]
+    where:
+      action: file_time_change
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      TargetFilename: file.path
+      Image: process.executable
+      User: user.qualified
+
+  - name: windows file deletion
+    product: windows
+    category: file_delete
+    kinds: [edr.file]
+    where:
+      action: [file_delete, file_block_shredding]
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      TargetFilename: file.path
+      Image: process.executable
+      User: user.qualified
+
+  - name: windows file executable detected
+    product: windows
+    category: file_executable_detected
+    kinds: [edr.file]
+    where:
+      action: file_executable_detected
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      TargetFilename: file.path
+      Image: process.executable
+      User: user.qualified
+
+  - name: windows file block executable
+    product: windows
+    category: file_block_executable
+    kinds: [edr.file]
+    where:
+      action: file_block_executable
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      TargetFilename: file.path
+      Image: process.executable
+      User: user.qualified
+
+  - name: windows alternate data stream
+    product: windows
+    category: create_stream_hash
+    kinds: [edr.file]
+    where:
+      action: file_stream
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      TargetFilename: file.path
+      Image: process.executable
+      Contents: file.stream.contents
+      User: user.qualified
+
+  - name: windows raw disk access
+    product: windows
+    category: raw_access_thread
+    kinds: [edr.file]
+    where:
+      action: raw_access_read
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      Device: file.path
+      Image: process.executable
+      User: user.qualified
+
+  - name: windows named pipe
+    product: windows
+    category: pipe_created
+    kinds: [edr.file]
+    where:
+      action: [pipe_create, pipe_connect]
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      Image: process.executable
+      User: user.qualified
+
+  - name: windows registry event
+    product: windows
+    category: registry_event
+    kinds: [edr.registry]
+    where:
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields: &registry
+      TargetObject: registry.path
+      Details: registry.data
+      NewName: registry.new_path
+      Image: process.executable
+      User: user.qualified
+
+  - name: windows registry add
+    product: windows
+    category: registry_add
+    kinds: [edr.registry]
+    where:
+      action: registry_create
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields: *registry
+
+  - name: windows registry delete
+    product: windows
+    category: registry_delete
+    kinds: [edr.registry]
+    where:
+      action: registry_delete
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields: *registry
+
+  - name: windows registry set
+    product: windows
+    category: registry_set
+    kinds: [edr.registry]
+    where:
+      action: registry_set
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields: *registry
+
+  - name: windows registry rename
+    product: windows
+    category: registry_rename
+    kinds: [edr.registry]
+    where:
+      action: registry_rename
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields: *registry
+
+  - name: windows image load
+    product: windows
+    category: image_load
+    kinds: [edr.module]
+    where:
+      action: image_load
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      Image: process.executable
+      ImageLoaded: file.path
+      OriginalFileName: file.pe.original_file_name
+      Signed: file.code_signature.signed
+      Signature: file.code_signature.subject_name
+      SignatureStatus: file.code_signature.status
+      User: user.qualified
+
+  - name: windows driver load
+    product: windows
+    category: driver_load
+    kinds: [edr.module]
+    where:
+      action: driver_load
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      ImageLoaded: file.path
+      Signed: file.code_signature.signed
+      Signature: file.code_signature.subject_name
+      SignatureStatus: file.code_signature.status
+
+  - name: windows dns query
+    product: windows
+    category: dns_query
+    kinds: [edr.dns]
+    where:
+      action: dns_query
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      QueryName: dns.question.name
+      QueryResults: dns.answers
+      Image: process.executable
+      User: user.qualified
+
+  - name: windows process access
+    product: windows
+    category: process_access
+    kinds: [edr.process]
+    where:
+      action: process_access
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      SourceImage: process.executable
+      TargetImage: target.process.executable
+      GrantedAccess: process_access.granted_access
+      CallTrace: process_access.call_trace
+
+  - name: windows remote thread
+    product: windows
+    category: create_remote_thread
+    kinds: [edr.process]
+    where:
+      action: create_remote_thread
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      SourceImage: process.executable
+      TargetImage: target.process.executable
+      StartAddress: thread.start_address
+      StartModule: thread.start_module
+      StartFunction: thread.start_function
+
+  - name: windows process tampering
+    product: windows
+    category: process_tampering
+    kinds: [edr.process]
+    where:
+      action: process_tampering
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      Image: process.executable
+      User: user.qualified
+
+  - name: windows clipboard
+    product: windows
+    category: clipboard_capture
+    kinds: [edr.process]
+    where:
+      action: clipboard_change
+      host.os.type: windows
+    fallback: winlog.event_data.
+    fields:
+      Image: process.executable
+      User: user.qualified
+
+  - name: windows wmi event
+    product: windows
+    category: wmi_event
+    kinds: [edr.wmi]
+    where:
+      host.os.type: windows
+      winlog.channel: Microsoft-Windows-Sysmon/Operational
+    fallback: winlog.event_data.
+    fields:
+      User: user.qualified
+
+  - name: windows sysmon status
+    product: windows
+    category: sysmon_status
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel: Microsoft-Windows-Sysmon/Operational
+      event.code: ["4", "16"]
+    fallback: winlog.event_data.
+
+  - name: windows sysmon error
+    product: windows
+    category: sysmon_error
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel: Microsoft-Windows-Sysmon/Operational
+      event.code: "255"
+    fallback: winlog.event_data.
+
+  - name: windows powershell script
+    product: windows
+    category: ps_script
+    kinds: [edr.script]
+    where:
+      host.os.type: windows
+      action: script_block
+    fallback: winlog.event_data.
+    fields:
+      ScriptBlockText: powershell.script_block.text
+
+  - name: windows powershell module
+    product: windows
+    category: ps_module
+    kinds: [edr.script]
+    where:
+      host.os.type: windows
+      action: module_log
+    fallback: winlog.event_data.
+    fields:
+      Payload: powershell.payload
+      ContextInfo: powershell.context_info
+
+  - name: windows powershell classic start
+    product: windows
+    category: ps_classic_start
+    kinds: [edr.script]
+    where:
+      host.os.type: windows
+      winlog.channel: Windows PowerShell
+      event.code: "400"
+    fallback: winlog.event_data.
+    fields:
+      Data: powershell.data
+
+  - name: windows powershell classic provider
+    product: windows
+    category: ps_classic_provider_start
+    kinds: [edr.script]
+    where:
+      host.os.type: windows
+      winlog.channel: Windows PowerShell
+      event.code: "600"
+    fallback: winlog.event_data.
+    fields:
+      Data: powershell.data
+
+  - name: windows powershell classic script
+    product: windows
+    category: ps_classic_script
+    kinds: [edr.script]
+    where:
+      host.os.type: windows
+      winlog.channel: Windows PowerShell
+      event.code: "800"
+    fallback: winlog.event_data.
+    fields:
+      Data: powershell.data
+
+  # Windows channels by Sigma service name. Every field is the record's own,
+  # under winlog.event_data.; EventID and Provider_Name are the System part.
+  - name: windows security
+    product: windows
+    service: security
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel: Security
+    fallback: winlog.event_data.
+    fields: &winsystem
+      EventID: event.code
+      Provider_Name: winlog.provider
+      # Channel is left to the fallback: the SigmaHQ rules that name it (104,
+      # log cleared) mean the cleared log in UserData, not the event's channel.
+      Computer: winlog.computer
+      Level: winlog.level
+
+  - name: windows system
+    product: windows
+    service: system
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel: System
+    fallback: winlog.event_data.
+    fields: *winsystem
+
+  - name: windows application
+    product: windows
+    service: application
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel: Application
+    fallback: winlog.event_data.
+    fields: *winsystem
+
+  - name: windows sysmon
+    product: windows
+    service: sysmon
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel: Microsoft-Windows-Sysmon/Operational
+    fallback: winlog.event_data.
+    fields: *winsystem
+
+  - name: windows powershell
+    product: windows
+    service: powershell
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel: Microsoft-Windows-PowerShell/Operational
+    fallback: winlog.event_data.
+    fields: *winsystem
+
+  - name: windows powershell classic
+    product: windows
+    service: powershell-classic
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel: Windows PowerShell
+    fallback: winlog.event_data.
+    fields: *winsystem
+
+  - name: windows defender
+    product: windows
+    service: windefend
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel: Microsoft-Windows-Windows Defender/Operational
+    fallback: winlog.event_data.
+    fields: *winsystem
+
+  - name: windows task scheduler
+    product: windows
+    service: taskscheduler
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel: Microsoft-Windows-TaskScheduler/Operational
+    fallback: winlog.event_data.
+    fields: *winsystem
+
+  - name: windows wmi activity
+    product: windows
+    service: wmi
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel: Microsoft-Windows-WMI-Activity/Operational
+    fallback: winlog.event_data.
+    fields: *winsystem
+
+  - name: windows bits client
+    product: windows
+    service: bits-client
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel: Microsoft-Windows-Bits-Client/Operational
+    fallback: winlog.event_data.
+    fields: *winsystem
+
+  - name: windows dns client
+    product: windows
+    service: dns-client
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel: Microsoft-Windows-DNS-Client/Operational
+    fallback: winlog.event_data.
+    fields: *winsystem
+
+  - name: windows code integrity
+    product: windows
+    service: codeintegrity-operational
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel: Microsoft-Windows-CodeIntegrity/Operational
+    fallback: winlog.event_data.
+    fields: *winsystem
+
+  - name: windows applocker
+    product: windows
+    service: applocker
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel|startswith: Microsoft-Windows-AppLocker/
+    fallback: winlog.event_data.
+    fields: *winsystem
+
+  - name: windows terminal services local sessions
+    product: windows
+    service: terminalservices-localsessionmanager
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel: Microsoft-Windows-TerminalServices-LocalSessionManager/Operational
+    fallback: winlog.event_data.
+    fields: *winsystem
+
+  - name: windows terminal services remote connections
+    product: windows
+    service: terminalservices-remoteconnectionmanager
+    kinds: []
+    where:
+      host.os.type: windows
+      winlog.channel: Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational
+    fallback: winlog.event_data.
+    fields: *winsystem
+
+  # Network sensor (secops-ndr) and imported Zeek and Suricata records, which
+  # share the ECS-style names.
+  - name: web server
+    product: "*"
+    category: webserver
+    kinds: [ndr.http, zeek.http, suricata.http]
+    fields:
+      cs-method: http.request.method
+      cs-uri-query: url.query
+      cs-uri-stem: url.path
+      cs-uri: url.path
+      c-uri: url.path
+      sc-status: http.response.status_code
+      cs-user-agent: user_agent.original
+      c-useragent: user_agent.original
+      cs-host: url.domain
+      c-ip: src_ip
+      s-ip: dst_ip
+
+  - name: web proxy
+    product: "*"
+    category: proxy
+    kinds: [ndr.http, zeek.http, suricata.http]
+    fields:
+      # The sensor keeps the path and the query apart; the full URI is
+      # matched against the path, which holds for most `contains` tests.
+      c-uri: url.path
+      c-uri-stem: url.path
+      cs-uri: url.path
+      c-uri-query: url.query
+      cs-host: url.domain
+      r-dns: url.domain
+      c-useragent: user_agent.original
+      cs-method: http.request.method
+      sc-status: http.response.status_code
+      dst_ip: dst_ip
+      src_ip: src_ip
+
+  - name: dns
+    product: "*"
+    category: dns
+    kinds: [ndr.dns, zeek.dns, suricata.dns]
+    fields:
+      query: dns.question.name
+      QueryName: dns.question.name
+      answer: dns.answers
+      answers: dns.answers
+      record_type: dns.question.type
+      qtype_name: dns.question.type
+      rcode_name: dns.response_code
+      id.orig_h: src_ip
+      id.resp_h: dst_ip
+      id.orig_p: source.port
+      id.resp_p: destination.port
+
+  - name: zeek dns
+    product: zeek
+    service: dns
+    kinds: [ndr.dns, zeek.dns, suricata.dns]
+    fields:
+      query: dns.question.name
+      answers: dns.answers
+      qtype_name: dns.question.type
+      rcode_name: dns.response_code
+      id.orig_h: src_ip
+      id.resp_h: dst_ip
+      id.orig_p: source.port
+      id.resp_p: destination.port
+
+  - name: zeek http
+    product: zeek
+    service: http
+    kinds: [ndr.http, zeek.http, suricata.http]
+    fields:
+      uri: url.path
+      c-uri: url.path
+      method: http.request.method
+      host: url.domain
+      user_agent: user_agent.original
+      c-useragent: user_agent.original
+      status_code: http.response.status_code
+      request_body_len: http.request.body.bytes
+      response_body_len: http.response.body.bytes
+      id.orig_h: src_ip
+      id.resp_h: dst_ip
+      id.orig_p: source.port
+      id.resp_p: destination.port
+
+  - name: zeek conn
+    product: zeek
+    service: conn
+    kinds: [ndr.conn, zeek.conn, ndr.flow]
+    fields:
+      id.orig_h: src_ip
+      id.resp_h: dst_ip
+      id.orig_p: source.port
+      id.resp_p: destination.port
+      proto: network.transport
+      service: network.protocol
+      conn_state: conn.state
+
+  - name: firewall
+    product: "*"
+    category: firewall
+    kinds: [nftables, iptables, unifi]
+    fields:
+      src_ip: src_ip
+      dst_ip: dst_ip
+      src_port: src_port
+      dst_port: dst_port
+      action: action
+    values:
+      action:
+        drop: connection_blocked
+        deny: connection_blocked
+        reject: connection_blocked
+        block: connection_blocked

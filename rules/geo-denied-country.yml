@@ -1,0 +1,31 @@
+id: geo-denied-country
+title: Inbound traffic or login from a denied country
+description: >
+  A connection or login reached this network from a country on the operator's deny list
+  (`geo.detect.deny_countries`; the event carries the tag `geo:denied-country` and the country
+  in `geo.denied_country`). Nothing legitimate is expected from there, so a successful login
+  is likely stolen credentials and an allowed connection is worth a look. It fires on nothing
+  until countries are listed.
+severity: high
+risk: 40
+techniques:
+  - {id: T1078, tactic: initial-access}
+  - {id: T1133, tactic: initial-access}
+kind: stream
+detection:
+  denied:
+    tags|contains: "geo:denied-country"
+  dropped:
+    action: connection_blocked
+  condition: denied and not dropped
+tests:
+  - events:
+      - {kind: sshd, action: login_success, user: bob, src_ip: 198.51.100.9, geo.denied_country: KP, tags: ["geo:denied-country"]}
+  - name: a connection the firewall dropped is noise
+    fires: 0
+    events:
+      - {kind: nftables, action: connection_blocked, src_ip: 198.51.100.9, dst_ip: 10.0.0.2, tags: ["geo:denied-country"]}
+  - name: other countries are fine
+    fires: 0
+    events:
+      - {kind: sshd, action: login_success, user: bob, src_ip: 198.51.100.9, src_geo.country_iso_code: FR}

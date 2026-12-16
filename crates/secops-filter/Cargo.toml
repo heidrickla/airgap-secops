@@ -1,0 +1,22 @@
+[package]
+name = "secops-filter"
+description = "Noise reduction for airgap-secops: ingest filters, alert suppression and throttling, known-good lists and noise insight"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+secops-core = { path = "../secops-core" }
+secops-query = { path = "../secops-query" }
+secops-store = { path = "../secops-store" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+uuid.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
+
+[dev-dependencies]
+secops-case = { path = "../secops-case" }
+tempfile.workspace = true

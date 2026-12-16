@@ -1,0 +1,24 @@
+id: dns-ioc-domain
+title: DNS query to a known-bad domain
+description: >
+  A host looked up a domain that a threat feed lists as malicious (the event carries an
+  `ioc:` tag added at ingest). Resolving a bad domain usually means malware calling home or a
+  user following a phishing link.
+severity: high
+risk: 50
+techniques:
+  - {id: T1071.004, tactic: command-and-control}
+kind: stream
+detection:
+  tagged:
+    tags|contains: "ioc:"
+  dns:
+    - dns.query|re: ".+"
+    - kind: dns
+  condition: tagged and dns
+tests:
+  - events:
+      - {kind: dns, host: pc1, src_ip: 10.0.0.77, dns.query: evil.example, tags: ["ioc:abuse-ch"]}
+  - fires: 0
+    events:
+      - {kind: dns, host: pc1, src_ip: 10.0.0.77, dns.query: example.com}

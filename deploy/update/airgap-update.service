@@ -1,0 +1,12 @@
+[Unit]
+Description=airgap-update: check in with the secops server and apply released updates
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/airgap-update --config /etc/airgap-update/config.toml run
+# An OS upgrade and its post-flight can take a while; a reboot ends the run on purpose.
+TimeoutStartSec=2h
+Nice=10
+IOSchedulingClass=idle

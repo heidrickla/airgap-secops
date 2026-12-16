@@ -1,0 +1,33 @@
+id: vault-broker-off-hours
+title: Elevated or certificate broker call outside working hours
+description: >
+  The vault broker ran an operation outside the configured working hours (crown.work_hours)
+  for an elevated key or a session certificate. Scheduled jobs use their own keys at their
+  own times; an interactive identity asking for secrets in the middle of the night is worth a
+  look at who held that session.
+severity: medium
+risk: 20
+techniques:
+  - {id: T1078, tactic: initial-access}
+kind: stream
+detection:
+  late:
+    kind: vault-broker
+    action: operation_start
+    crown.off_hours: "true"
+  elevated:
+    vault.tier: elevated
+  certificate:
+    vault.client|startswith: "cert:"
+  condition: late and (elevated or certificate)
+tests:
+  - events:
+      - {kind: vault-broker, action: operation_start, host: vault, vault.tier: agent, vault.client: "cert:9", crown.off_hours: "true"}
+  - name: a plain read key at night stays quiet
+    fires: 0
+    events:
+      - {kind: vault-broker, action: operation_start, host: vault, vault.tier: read, vault.client: "key:read", crown.off_hours: "true"}
+  - name: daytime stays quiet
+    fires: 0
+    events:
+      - {kind: vault-broker, action: operation_start, host: vault, vault.tier: elevated, vault.client: "key:elevated"}

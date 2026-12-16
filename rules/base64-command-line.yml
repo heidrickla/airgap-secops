@@ -1,0 +1,26 @@
+id: base64-command-line
+title: Base64-encoded command line
+description: >
+  A command decoded base64 text or ran a long encoded string. Encoding hides what a command
+  does from reviewers and simple filters, and attackers use it to smuggle payloads past
+  logging.
+severity: medium
+risk: 30
+techniques:
+  - {id: T1027, tactic: defense-evasion}
+  - {id: T1059.004, tactic: execution}
+kind: stream
+detection:
+  decode:
+    process.command_line|re: "(?i)base64\\s+(-d|--decode|-D)\\b|\\|\\s*base64\\s+(-d|--decode)"
+  decode_msg:
+    message|re: "(?i)COMMAND=.*base64\\s+(-d|--decode|-D)\\b"
+  condition: decode or decode_msg
+tests:
+  - events:
+      - {action: process_start, process: bash, process.command_line: "echo ZWNobyBoaQ== | base64 -d | sh"}
+  - events:
+      - {kind: sudo, message: "bob : TTY=pts/0 ; USER=root ; COMMAND=/usr/bin/base64 --decode payload"}
+  - fires: 0
+    events:
+      - {action: process_start, process: ls, process.command_line: "ls -la"}

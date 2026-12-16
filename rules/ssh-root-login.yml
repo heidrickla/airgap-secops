@@ -1,0 +1,23 @@
+id: ssh-root-login
+title: Root logged in over SSH
+description: >
+  The root account opened an SSH session. Direct root logins skip the audit trail that
+  sudo gives and are almost never needed; on a hardened host this should not happen.
+severity: high
+risk: 35
+techniques:
+  - {id: T1078.003, tactic: persistence}
+  - {id: T1021.004, tactic: lateral-movement}
+kind: stream
+detection:
+  root_login:
+    kind: sshd
+    action: login_success
+    user: root
+  condition: root_login
+tests:
+  - events:
+      - {kind: sshd, action: login_success, user: root, src_ip: 10.0.0.5, host: web1}
+  - fires: 0
+    events:
+      - {kind: sshd, action: login_success, user: bob, src_ip: 10.0.0.5}

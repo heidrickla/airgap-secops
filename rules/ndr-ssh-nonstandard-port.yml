@@ -1,0 +1,33 @@
+id: ndr-ssh-nonstandard-port
+title: SSH on a non-standard port
+description: >
+  The network sensor recognized an SSH handshake (by its banner, not its port) on a port
+  other than 22. Attackers move SSH tunnels and backdoors to unusual ports to slip past
+  firewall rules and casual review; an administrator's own odd port is worth an exception.
+severity: low
+risk: 10
+techniques:
+  - {id: T1571, tactic: command-and-control}
+  - {id: T1572, tactic: command-and-control}
+kind: stream
+detection:
+  ssh:
+    kind: [ndr.ssh, zeek.ssh, suricata.ssh]
+  standard:
+    destination.port: "22"
+  # An admin lists expected services (e.g. a backup host's SSH on 2222) on the
+  # Noise page's known-good list; matching events carry this tag.
+  expected:
+    tags|contains: "known-good:service"
+  condition: ssh and not standard and not expected
+tests:
+  - events:
+      - {kind: ndr.ssh, src_ip: 10.0.0.5, dst_ip: 198.51.100.4, destination.port: 443, ssh.client: SSH-2.0-OpenSSH_9.6}
+  - name: port 22 is where SSH belongs
+    fires: 0
+    events:
+      - {kind: ndr.ssh, src_ip: 10.0.0.5, dst_ip: 10.0.0.9, destination.port: 22, ssh.client: SSH-2.0-OpenSSH_9.6}
+  - name: a service on the known-good list is expected
+    fires: 0
+    events:
+      - {kind: ndr.ssh, src_ip: 10.0.0.5, dst_ip: 10.0.0.9, destination.port: 2222, tags: ["known-good:service"], ssh.client: SSH-2.0-OpenSSH_9.6}

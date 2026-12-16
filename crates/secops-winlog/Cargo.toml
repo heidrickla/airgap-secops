@@ -1,0 +1,13 @@
+[package]
+name = "secops-winlog"
+description = "Windows event logs for airgap-secops: event XML, Winlogbeat and NXLog JSON, and their normalization onto the platform's event contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+secops-core.workspace = true
+serde_json.workspace = true
+time.workspace = true
+sha2.workspace = true
+roxmltree = "0.21"

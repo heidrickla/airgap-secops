@@ -1,0 +1,23 @@
+id: vcenter-permission-change
+title: vCenter role or permission changed
+description: >
+  A vCenter role was created, edited or removed, or a permission was granted, changed or
+  revoked. Granting an account rights on a folder or the root is how an intruder turns one
+  foothold into control of every VM, and it outlasts any password reset.
+severity: high
+risk: 50
+techniques:
+  - {id: T1098, tactic: persistence}
+  - {id: T1484, tactic: defense-evasion}
+kind: stream
+detection:
+  change:
+    kind: vcenter
+    vcenter.event: [role_change, permission_change]
+  condition: change
+tests:
+  - events:
+      - {kind: vcenter, action: config_change, host: vcenter, user: "VSPHERE.LOCAL\\administrator", vcenter.event: permission_change, vcenter.principal: "VSPHERE.LOCAL\\svc-backup"}
+  - fires: 0
+    events:
+      - {kind: vcenter, action: login_success, host: vcenter, user: "VSPHERE.LOCAL\\administrator", vcenter.event: login}

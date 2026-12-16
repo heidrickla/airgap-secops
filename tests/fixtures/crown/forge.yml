@@ -1,0 +1,92 @@
+# The forge (Gitea) access and server logs through journald, program gitea, and the
+# post-receive hook's lines, program forge-audit. Invented values.
+source: forge
+cases:
+  - name: a signed-in user browses a repository
+    program: gitea
+    host: forge
+    message: '10.0.10.15 - alice [15/Dec/2026:10:00:00 +0000] "GET /alice/infra/src/branch/main HTTP/1.1" 200 18342 "-" "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"'
+    expect: {kind: forge, user: alice, src_ip: 10.0.10.15, forge.event: access, http.request.method: GET, http.response.status_code: "200", crown.source: forge}
+  - name: a sign-in that worked (router log)
+    program: gitea
+    host: forge
+    message: '2026/12/15 10:01:10 ...eb/routing/logger.go:102:func1() [I] router: completed POST /user/login for 10.0.10.15:53122, 303 See Other in 41.7ms @ auth/auth.go:177(auth.SignInPost)'
+    expect: {action: login_success, forge.event: login, src_ip: 10.0.10.15}
+  - name: password guessing from outside
+    program: gitea
+    host: forge
+    repeat: 5
+    message: "2026/12/15 10:02:00 ...ers/web/auth/auth.go:203:SignInPost() [W] Failed authentication attempt for alice from 203.0.113.44:40112: user's password is invalid [uid: 1, name: alice]"
+    expect: {action: login_failure, user: alice, src_ip: 203.0.113.44, forge.reason: "user's password is invalid"}
+    fires: [forge-login-failure-burst]
+  - name: a key added in the web settings
+    program: gitea
+    host: forge
+    message: '10.0.10.15 - alice [15/Dec/2026:10:03:00 +0000] "POST /user/settings/keys HTTP/1.1" 303 0 "https://10.0.10.219:3000/user/settings/keys" "Mozilla/5.0"'
+    expect: {action: config_change, forge.event: key_added}
+    fires: [forge-key-added]
+  - name: an access token minted over the API
+    program: gitea
+    host: forge
+    message: '10.0.10.15 - alice [15/Dec/2026:10:04:00 +0000] "POST /api/v1/users/alice/tokens HTTP/1.1" 201 312 "-" "curl/8.11.1"'
+    expect: {forge.event: token_created}
+    fires: [forge-token-created]
+  - name: a user edited in site administration
+    program: gitea
+    host: forge
+    message: '10.0.10.15 - alice [15/Dec/2026:10:05:00 +0000] "POST /-/admin/users/7/edit HTTP/1.1" 303 0 "-" "Mozilla/5.0"'
+    expect: {forge.event: admin_change}
+    fires: [forge-admin-change]
+  - name: a webhook added to a repository
+    program: gitea
+    host: forge
+    message: '10.0.10.15 - alice [15/Dec/2026:10:06:00 +0000] "POST /alice/site/settings/hooks/gitea/new HTTP/1.1" 303 0 "-" "Mozilla/5.0"'
+    expect: {forge.event: webhook_change, forge.repo: alice/site}
+    fires: [forge-webhook-change]
+  - name: a collaborator added
+    program: gitea
+    host: forge
+    message: '10.0.10.15 - alice [15/Dec/2026:10:07:00 +0000] "POST /alice/site/settings/collaboration HTTP/1.1" 303 0 "-" "Mozilla/5.0"'
+    expect: {forge.event: collaborator_change}
+    fires: [forge-repo-exposure]
+  - name: a deploy key added over the API
+    program: gitea
+    host: forge
+    message: '10.0.10.15 - alice [15/Dec/2026:10:08:00 +0000] "POST /api/v1/repos/alice/site/keys HTTP/1.1" 201 410 "-" "tea/0.10"'
+    expect: {forge.event: deploy_key_added, forge.repo: alice/site}
+    fires: [forge-key-added]
+  - name: branch protection edited
+    program: gitea
+    host: forge
+    message: '10.0.10.15 - alice [15/Dec/2026:10:09:00 +0000] "POST /alice/infra/settings/branches/edit HTTP/1.1" 303 0 "-" "Mozilla/5.0"'
+    expect: {forge.event: branch_protection_change}
+    fires: [forge-force-push-protected]
+  - name: the same user from an address never seen
+    program: gitea
+    host: forge
+    message: '10.0.99.4 - alice [15/Dec/2026:10:10:00 +0000] "GET /explore/repos HTTP/1.1" 200 9120 "-" "Mozilla/5.0"'
+    expect: {crown.new_address: "true"}
+    fires: [crown-login-new-address]
+  - name: the hook reports a force push to main
+    program: forge-audit
+    host: forge
+    message: 'event=push repo=alice/infra ref=refs/heads/main old=4b1d0c2e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c new=9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d forced=true pusher=alice'
+    expect: {kind: forge, action: push, forge.event: force_push, forge.branch: main, user: alice, forge.forced: "true"}
+    fires: [forge-force-push-protected]
+  - name: the hook reports main deleted
+    program: forge-audit
+    host: forge
+    message: 'event=push repo=alice/site ref=refs/heads/main old=9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d new=0000000000000000000000000000000000000000 forced=false deleted=true pusher=alice'
+    expect: {forge.event: branch_deleted, forge.branch: main, action: push}
+    fires: [forge-force-push-protected]
+  - name: an ordinary push, tag in the line
+    program: ""
+    host: forge
+    message: 'forge-audit: event=push repo=alice/site ref=refs/heads/main old=1111111111111111111111111111111111111111 new=2222222222222222222222222222222222222222 forced=false pusher=alice'
+    expect: {kind: forge, forge.event: push, forge.branch: main}
+  - name: a repository made public
+    program: forge-audit
+    host: forge
+    message: 'event=visibility repo=alice/notes private=false actor=alice'
+    expect: {forge.event: visibility_change, forge.private: "false"}
+    fires: [forge-repo-exposure]

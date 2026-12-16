@@ -1,0 +1,39 @@
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Security-Auditing" Guid="{54849625-5478-4994-A5BA-3E3B0328C30D}" />
+    <EventID>4698</EventID>
+    <Version>1</Version>
+    <Level>0</Level>
+    <Task>12804</Task>
+    <Opcode>0</Opcode>
+    <Keywords>0x8020000000000000</Keywords>
+    <TimeCreated SystemTime="2026-12-15T09:23:00.0000000Z" />
+    <EventRecordID>52011</EventRecordID>
+    <Correlation />
+    <Execution ProcessID="812" ThreadID="900" />
+    <Channel>Security</Channel>
+    <Computer>WS-FIN-07.corp.example</Computer>
+    <Security />
+  </System>
+  <EventData>
+    <Data Name="SubjectUserSid">S-1-5-21-1004336348-1177238915-682003330-1104</Data>
+    <Data Name="SubjectUserName">alice</Data>
+    <Data Name="SubjectDomainName">CORP</Data>
+    <Data Name="SubjectLogonId">0xc0b2a1</Data>
+    <Data Name="TaskName">\OneDrive Updater</Data>
+    <Data Name="TaskContent">&lt;?xml version="1.0" encoding="UTF-16"?&gt;
+&lt;Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"&gt;
+  &lt;Actions Context="Author"&gt;
+    &lt;Exec&gt;
+      &lt;Command&gt;C:\Users\alice\AppData\Local\Temp\upd.exe&lt;/Command&gt;
+      &lt;Arguments&gt;-q&lt;/Arguments&gt;
+    &lt;/Exec&gt;
+  &lt;/Actions&gt;
+&lt;/Task&gt;</Data>
+    <Data Name="ClientProcessStartKey">1688849860263999</Data>
+    <Data Name="ClientProcessId">6812</Data>
+    <Data Name="ParentProcessId">5124</Data>
+    <Data Name="RpcCallClientLocality">0</Data>
+    <Data Name="FQDN">WS-FIN-07.corp.example</Data>
+  </EventData>
+</Event>

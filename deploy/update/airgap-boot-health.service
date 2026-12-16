@@ -1,0 +1,20 @@
+[Unit]
+Description=airgap-update boot health gate (blesses a new kernel, or rolls back)
+# systemd-bless-boot marks this boot entry good only once boot-complete.target is reached,
+# and this unit is required by that target: an unhealthy boot never gets blessed.
+# boot-complete.target is only pulled in on a counted boot, so multi-user.target wants this
+# unit too: the fallback entry has no counter, and the rollback after a fallback runs here.
+# On a boot with nothing pending it exits at once.
+Before=boot-complete.target
+After=network-online.target nftables.service apparmor.service sshd.service systemd-timesyncd.service airgap-secops.service airgap-sensor.service graylog-server.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/airgap-update --config /etc/airgap-update/config.toml boot-check
+TimeoutStartSec=15min
+
+[Install]
+RequiredBy=boot-complete.target
+WantedBy=multi-user.target

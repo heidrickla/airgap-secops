@@ -1,0 +1,26 @@
+id: forge-login-failure-burst
+title: Forge sign-in failures from one address
+description: >
+  Several failed forge sign-ins from one address in a few minutes. The forge accepts
+  passwords as well as SSO, and a guessed password there opens every repository and the
+  CI secrets behind them, so password guessing against it needs a response.
+severity: high
+risk: 35
+techniques:
+  - {id: T1110.001, tactic: credential-access}
+kind: stream
+detection:
+  failed:
+    kind: forge
+    action: login_failure
+  condition: failed
+threshold:
+  count: 5
+  within: 5m
+  by: [src_ip]
+tests:
+  - events:
+      - {kind: forge, action: login_failure, host: forge, user: alice, src_ip: 203.0.113.44, _repeat: 5}
+  - fires: 0
+    events:
+      - {kind: forge, action: login_failure, host: forge, user: alice, src_ip: 203.0.113.44, _repeat: 4}

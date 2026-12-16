@@ -1,0 +1,32 @@
+id: ndr-dns-new-domain-entropy
+title: Lookup of a never-seen domain with a random-looking name
+description: >
+  A host resolved a registered domain the network has never looked up before (tag
+  `ndr:new-domain`, set by the network analytics after their learning period), and the labels
+  in front of it look random (entropy of at least 3.5 bits per character). Malware that
+  generates its domains or encodes data in DNS names produces exactly this pattern.
+severity: medium
+risk: 20
+techniques:
+  - {id: T1568.002, tactic: command-and-control}
+  - {id: T1071.004, tactic: command-and-control}
+kind: stream
+detection:
+  dns:
+    kind: [ndr.dns, zeek.dns, suricata.dns]
+  new_domain:
+    tags|contains: "ndr:new-domain"
+  random:
+    dns.question.entropy|gte: 3.5
+  condition: dns and new_domain and random
+tests:
+  - events:
+      - {kind: ndr.dns, src_ip: 10.0.0.5, dns.question.name: x7f3kq9zt2mwp4.badcdn.example, dns.question.entropy: 3.75, tags: ["ndr:new-domain"]}
+  - name: a new domain with a plain name is normal browsing
+    fires: 0
+    events:
+      - {kind: ndr.dns, src_ip: 10.0.0.5, dns.question.name: www.newshop.example, dns.question.entropy: 1.58, tags: ["ndr:new-domain"]}
+  - name: random labels under a known domain are a CDN or tracker
+    fires: 0
+    events:
+      - {kind: ndr.dns, src_ip: 10.0.0.5, dns.question.name: a8f3k2z9.cloudfront.net, dns.question.entropy: 3.9}

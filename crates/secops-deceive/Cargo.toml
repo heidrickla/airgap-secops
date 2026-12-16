@@ -1,0 +1,18 @@
+[package]
+name = "secops-deceive"
+description = "Deception for airgap-secops: decoy listener and honeytoken inventory, token generation, touch history and canary DNS and URL matching"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+secops-core.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+uuid.workspace = true
+rand.workspace = true
+base64.workspace = true
+hex.workspace = true

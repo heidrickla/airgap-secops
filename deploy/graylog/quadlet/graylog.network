@@ -1,0 +1,4 @@
+[Network]
+NetworkName=graylog
+# A fixed subnet, so graylog-server can keep a fixed address (see its IP=).
+Subnet=10.99.0.0/24

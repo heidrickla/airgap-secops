@@ -1,0 +1,25 @@
+id: esxi-shell-activity
+title: ESXi Shell session or SSH session on a host
+description: >
+  Someone opened the ESXi Shell or an SSH session on a hypervisor. Day-to-day work happens in
+  vCenter; a shell on the host is break-glass maintenance or the hands-on stage of an ESXi
+  ransomware attack, so match it to someone's plan.
+severity: medium
+risk: 30
+techniques:
+  - {id: T1059.004, tactic: execution}
+  - {id: T1021.004, tactic: lateral-movement}
+kind: stream
+detection:
+  shell:
+    kind: esxi
+    esxi.event: [shell_session, ssh_session]
+  condition: shell
+tests:
+  - events:
+      - {kind: esxi, action: login_success, host: esxi2, user: root, src_ip: 10.0.0.9, esxi.event: ssh_session}
+  - events:
+      - {kind: esxi, action: shell_session, host: esxi2, esxi.event: shell_session}
+  - fires: 0
+    events:
+      - {kind: esxi, action: login_success, host: esxi2, user: vpxuser, esxi.client: vpxa}

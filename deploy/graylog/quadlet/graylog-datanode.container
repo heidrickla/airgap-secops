@@ -1,0 +1,25 @@
+[Unit]
+Description=Graylog data node (managed OpenSearch)
+Requires=graylog-mongodb.service
+After=graylog-mongodb.service
+
+[Container]
+ContainerName=datanode
+HostName=datanode
+Image=docker.io/graylog/graylog-datanode:7.2.3
+Network=graylog.network
+EnvironmentFile=/srv/graylog/secrets.env
+Environment=GRAYLOG_DATANODE_NODE_ID_FILE=/var/lib/graylog-datanode/node-id
+Environment=GRAYLOG_DATANODE_MONGODB_URI=mongodb://mongodb:27017/graylog
+Environment=GRAYLOG_DATANODE_OPENSEARCH_HEAP=6g
+Volume=/srv/graylog/datanode:/var/lib/graylog-datanode:Z
+Ulimit=memlock=-1:-1
+Ulimit=nofile=65536:65536
+NoNewPrivileges=true
+
+[Service]
+Restart=always
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,33 @@
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Sysmon" Guid="{5770385F-C22A-43E0-BF4C-06F5698FFBD9}" />
+    <EventID>10</EventID>
+    <Version>5</Version>
+    <Level>4</Level>
+    <Task>10</Task>
+    <Opcode>0</Opcode>
+    <Keywords>0x8000000000000000</Keywords>
+    <TimeCreated SystemTime="2026-12-15T09:16:30.0000000Z" />
+    <EventRecordID>1006</EventRecordID>
+    <Correlation />
+    <Execution ProcessID="3120" ThreadID="4400" />
+    <Channel>Microsoft-Windows-Sysmon/Operational</Channel>
+    <Computer>WS-FIN-07.corp.example</Computer>
+    <Security UserID="S-1-5-18" />
+  </System>
+  <EventData>
+    <Data Name="RuleName">-</Data>
+    <Data Name="UtcTime">2026-12-15 09:16:29.876</Data>
+    <Data Name="SourceProcessGUID">{8a7c5d1e-1f2b-6789-0a00-000000002f00}</Data>
+    <Data Name="SourceProcessId">6812</Data>
+    <Data Name="SourceThreadId">7716</Data>
+    <Data Name="SourceImage">C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe</Data>
+    <Data Name="TargetProcessGUID">{8a7c5d1e-0001-6789-0c00-000000000600}</Data>
+    <Data Name="TargetProcessId">812</Data>
+    <Data Name="TargetImage">C:\Windows\system32\lsass.exe</Data>
+    <Data Name="GrantedAccess">0x1010</Data>
+    <Data Name="CallTrace">C:\Windows\SYSTEM32\ntdll.dll+9d4c4|C:\Windows\System32\KERNELBASE.dll+2c13e|UNKNOWN(00000207A1B2F0A1)</Data>
+    <Data Name="SourceUser">CORP\alice</Data>
+    <Data Name="TargetUser">NT AUTHORITY\SYSTEM</Data>
+  </EventData>
+</Event>

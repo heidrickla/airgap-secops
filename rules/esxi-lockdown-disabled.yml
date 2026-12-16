@@ -1,0 +1,29 @@
+id: esxi-lockdown-disabled
+title: ESXi lockdown mode disabled
+description: >
+  Lockdown mode was turned off on an ESXi host. Lockdown forces management through
+  vCenter; disabling it opens direct host access, which is what an attacker needs to
+  reach the hypervisor.
+severity: high
+risk: 45
+techniques:
+  - {id: T1562.001, tactic: defense-evasion}
+kind: stream
+detection:
+  lockdown:
+    kind: esxi
+    message|contains:
+      - lockdown mode has been disabled
+      - lockdown mode disabled
+      - exitlockdownmode
+      - disabled lockdown
+  parsed:
+    kind: esxi
+    esxi.lockdown: disabled
+  condition: lockdown or parsed
+tests:
+  - events:
+      - {kind: esxi, host: esx1, message: "Lockdown mode has been disabled on host esx1"}
+  - name: the parser's field, from vobd's administrator-access wording
+    events:
+      - {kind: esxi, host: esx1, esxi.lockdown: disabled, message: "Administrator access to the host has been enabled."}

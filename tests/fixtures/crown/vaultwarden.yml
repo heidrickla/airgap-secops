@@ -1,0 +1,37 @@
+# Vaultwarden on the vault VM (docker, journald), program vaultwarden. Invented values.
+source: vaultwarden
+cases:
+  - name: the broker's account signs in from the VM itself
+    program: vaultwarden
+    host: vault
+    time: "2026-12-15T10:00:02Z"
+    message: '[2026-12-15 10:00:02.311][vaultwarden::api::identity][INFO] User broker@example.com logged in successfully. IP: 127.0.0.1'
+    expect: {kind: vaultwarden, action: login_success, user: broker@example.com, src_ip: 127.0.0.1, vault.via_broker: "true", vaultwarden.module: "vaultwarden::api::identity"}
+  - name: a person signs in to the store directly
+    program: vaultwarden
+    host: vault
+    time: "2026-12-15T10:20:41Z"
+    message: '[2026-12-15 10:20:41.902][vaultwarden::api::identity][INFO] User alice@example.com logged in successfully. IP: 127.0.0.1'
+    expect: {vault.via_broker: "false"}
+    fires: [vault-read-outside-broker]
+  - name: password guessing at the store
+    program: vaultwarden
+    host: vault
+    time: "2026-12-15T10:30:00Z"
+    repeat: 3
+    message: '[2026-12-15 10:30:00.004][vaultwarden::api::identity][ERROR] Username or password is incorrect. Try again. IP: 127.0.0.1. Username: admin@example.com.'
+    expect: {action: login_failure, user: admin@example.com, src_ip: 127.0.0.1}
+    fires: [vault-store-login-failures]
+  - name: a wrong admin token, recognised without a program name
+    program: ""
+    host: vault
+    time: "2026-12-15T11:00:00Z"
+    message: '[2026-12-15 11:00:00.120][vaultwarden::api::admin][ERROR] Invalid admin token. IP: 10.0.10.10'
+    expect: {kind: vaultwarden, action: login_failure, user: admin, src_ip: 10.0.10.10, vaultwarden.admin: "true", severity: high}
+  - name: the broker's account from somewhere other than the VM
+    program: vaultwarden
+    host: vault
+    time: "2026-12-15T12:00:00Z"
+    message: '[2026-12-15 12:00:00.500][vaultwarden::api::identity][INFO] User broker@example.com logged in successfully. IP: 10.0.10.7'
+    expect: {vault.via_broker: "false", crown.new_address: "true"}
+    fires: [vault-read-outside-broker, crown-login-new-address]

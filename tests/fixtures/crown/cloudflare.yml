@@ -1,0 +1,45 @@
+# Cloudflare Access requests and account audit records as the pull connector writes them
+# (program cloudflare). Invented values.
+source: cloudflare
+cases:
+  - name: an Access login allowed
+    program: cloudflare
+    host: cloudflare
+    message: '{"stream":"access","user_email":"alice@example.com","ip_address":"198.51.100.7","app_uid":"0e5a1c2d-3b4f-4a6e-9c8d-7b6a5f4e3d2c","app_domain":"ha.example.com","action":"login","allowed":true,"created_at":"2026-12-15T10:00:00Z","connection":"github","country":"us","ray_id":"8f2a6b1c9d0e1f23"}'
+    expect: {kind: cloudflare, action: login_success, user: alice@example.com, src_ip: 198.51.100.7, cloudflare.app: ha.example.com, cloudflare.event: access_login, crown.source: cloudflare}
+  - name: the same user from an address never seen
+    program: cloudflare
+    host: cloudflare
+    message: '{"stream":"access","user_email":"alice@example.com","ip_address":"192.0.2.80","app_domain":"ha.example.com","action":"login","allowed":true,"created_at":"2026-12-15T10:05:00Z","connection":"github","country":"de","ray_id":"8f2a6b1c9d0e1f99"}'
+    expect: {crown.new_address: "true", cloudflare.country: de}
+    fires: [crown-login-new-address]
+  - name: someone else keeps being refused
+    program: cloudflare
+    host: cloudflare
+    repeat: 5
+    message: '{"stream":"access","user_email":"mallory@example.net","ip_address":"203.0.113.99","app_domain":"ha.example.com","action":"login","allowed":false,"created_at":"2026-12-15T10:10:00Z","connection":"onetimepin","country":"nl","ray_id":"8f2a6b1c9d0e2a01"}'
+    expect: {action: login_failure, cloudflare.event: access_denied}
+    fires: [cloudflare-access-denied-burst]
+  - name: an Access policy edited
+    program: cloudflare
+    host: cloudflare
+    message: '{"stream":"audit","id":"a1b2c3d4-0000-4000-8000-000000000001","when":"2026-12-15T10:30:00Z","action":{"type":"update","result":true},"actor":{"email":"alice@example.com","ip":"198.51.100.7","type":"user"},"resource":{"type":"access.policy","id":"5f0c9a8b"},"metadata":{"name":"Allow family"}}'
+    expect: {action: config_change, cloudflare.event: access_policy_change, cloudflare.resource_name: Allow family, cloudflare.stream: audit}
+    fires: [cloudflare-access-policy-change]
+  - name: the tunnel's configuration changed
+    program: cloudflare
+    host: cloudflare
+    message: '{"stream":"audit","id":"a1b2c3d4-0000-4000-8000-000000000002","when":"2026-12-15T10:31:00Z","action":{"type":"update","result":true},"actor":{"email":"alice@example.com","ip":"198.51.100.7","type":"user"},"resource":{"type":"cfd_tunnel","id":"3a7727da"},"metadata":{"name":"ha-services"}}'
+    expect: {cloudflare.event: tunnel_change}
+    fires: [cloudflare-tunnel-change]
+  - name: a DNS record repointed
+    program: cloudflare
+    host: cloudflare
+    message: '{"stream":"audit","id":"a1b2c3d4-0000-4000-8000-000000000003","when":"2026-12-15T10:32:00Z","action":{"type":"rec_set","result":true},"actor":{"email":"alice@example.com","ip":"198.51.100.7","type":"user"},"resource":{"type":"DNS_record","id":"9d8c7b6a"},"metadata":{"zone_name":"example.com","name":"ha.example.com","type":"CNAME"}}'
+    expect: {cloudflare.event: dns_change, cloudflare.zone: example.com, cloudflare.record_type: CNAME}
+    fires: [cloudflare-dns-change]
+  - name: a dashboard login is account activity, not a change
+    program: cloudflare
+    host: cloudflare
+    message: '{"stream":"audit","id":"a1b2c3d4-0000-4000-8000-000000000004","when":"2026-12-15T10:33:00Z","action":{"type":"login","result":true},"actor":{"email":"alice@example.com","ip":"198.51.100.7","type":"user"},"resource":{"type":"account","id":"acc1"}}'
+    expect: {cloudflare.event: account_change}

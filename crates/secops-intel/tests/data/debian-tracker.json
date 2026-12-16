@@ -1,0 +1,15 @@
+{
+ "openssl": {
+  "CVE-2023-9999": {"description": "Made-up issue for tests", "scope": "remote", "releases": {
+    "bookworm": {"status": "resolved", "repositories": {"bookworm": "3.0.11-1~deb12u2"}, "fixed_version": "3.0.11-1", "urgency": "high"},
+    "trixie": {"status": "resolved", "repositories": {"trixie": "3.3.2-1"}, "fixed_version": "0", "urgency": "not yet assigned"}}},
+  "TEMP-0000000-ABCDEF": {"description": "Not a CVE", "releases": {}}
+ },
+ "curl": {
+  "CVE-2024-1111": {"description": "Open issue", "releases": {
+    "bookworm": {"status": "open", "repositories": {"bookworm": "7.88.1-10+deb12u12"}, "urgency": "low*"},
+    "bullseye": {"status": "undetermined", "repositories": {"bullseye": "7.74.0-1.3+deb11u14"}, "urgency": "not yet assigned"}}},
+  "CVE-2024-2222": {"description": "Fixed long ago", "releases": {
+    "bookworm": {"status": "resolved", "repositories": {"bookworm": "7.88.1-10+deb12u12"}, "fixed_version": "7.88.1-10+deb12u5", "urgency": "medium"}}}
+ }
+}

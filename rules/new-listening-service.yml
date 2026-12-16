@@ -1,0 +1,34 @@
+id: new-listening-service
+title: New listening service
+description: >
+  A host started listening on a new network socket. Backdoors and reverse proxies show up
+  as a service that was not there yesterday; compare against what you deployed.
+severity: low
+risk: 15
+techniques:
+  - {id: T1571, tactic: command-and-control}
+  - {id: T1543.002, tactic: persistence}
+kind: stream
+detection:
+  listen:
+    action: listen_start
+  systemd_socket:
+    process: systemd
+    message|startswith: "listening on "
+  # Every login's user manager (systemd --user) announces the same per-user
+  # sockets (GnuPG agent, D-Bus, PipeWire); those are not new services.
+  user_manager:
+    systemd.manager: user
+  condition: listen or (systemd_socket and not user_manager)
+tests:
+  - events:
+      - {action: listen_start, host: web1, process: nc, message: "listening on 0.0.0.0:4444"}
+  - events:
+      - {process: systemd, host: web1, message: "Listening on Unknown Socket Activation."}
+  - name: the system manager starting a socket still fires
+    events:
+      - {process: systemd, host: web1, process.pid: 1, systemd.manager: system, message: "Listening on OpenBSD Secure Shell server socket."}
+  - name: a login's user manager announcing its sockets is not a new service
+    fires: 0
+    events:
+      - {process: systemd, host: web1, process.pid: 2231, systemd.manager: user, message: "Listening on GnuPG cryptographic agent and passphrase cache."}

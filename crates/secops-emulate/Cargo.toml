@@ -1,0 +1,9 @@
+[package]
+name = "secops-emulate"
+description = "The detection test library of airgap-secops: benign ATT&CK emulations with fixed argv, expected events and expected rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json.workspace = true

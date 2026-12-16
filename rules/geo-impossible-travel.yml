@@ -1,0 +1,29 @@
+id: geo-impossible-travel
+title: Impossible travel between two logins of one user
+description: >
+  One user logged in from two places further apart than travel allows in the time between
+  them (`geo.detect.travel_max_speed_kmh`, at least `travel_min_distance_km` apart; tag
+  `geo:impossible-travel` with `geo.travel.distance_km`, `geo.travel.speed_kmh` and the
+  previous address). It covers every `login_success` event with a user and a public source
+  address, whichever service sent it (SSH, ESXi, or JSON from the vault broker, the forge or
+  Cloudflare Access). Stolen credentials or a hijacked
+  session are the usual cause. The tagging is off until `geo.detect.impossible_travel = true`,
+  because VPNs and mobile carriers move users across countries; check who uses them first.
+severity: high
+risk: 45
+techniques:
+  - {id: T1078, tactic: initial-access}
+kind: stream
+detection:
+  travel:
+    tags|contains: "geo:impossible-travel"
+  login:
+    action: login_success
+  condition: travel and login
+tests:
+  - events:
+      - {kind: sshd, action: login_success, user: bob, src_ip: 198.51.100.9, geo.travel.distance_km: 9714, geo.travel.speed_kmh: 9714, geo.travel.from_ip: 192.0.2.10, tags: ["geo:impossible-travel"]}
+  - name: an ordinary login is fine
+    fires: 0
+    events:
+      - {kind: sshd, action: login_success, user: bob, src_ip: 192.0.2.10}

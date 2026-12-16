@@ -1,0 +1,25 @@
+[package]
+name = "secops-geo"
+description = "Offline IP geolocation for airgap-secops: MaxMind-format databases, ingest enrichment, geo detections and traffic by country"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+secops-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tracing.workspace = true
+rusqlite.workspace = true
+ipnet.workspace = true
+flate2.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
+maxminddb = "0.34"
+lru = "0.18"
+
+[dev-dependencies]
+tempfile.workspace = true
+secops-ingest.workspace = true
+secops-store.workspace = true

@@ -1,0 +1,22 @@
+id: edr-agent-offline
+title: Agent offline
+description: >
+  An endpoint agent stopped reporting. Hosts go quiet for routine reasons such as a reboot,
+  but stopping the agent is also how an intruder blinds the SOC before doing damage, so
+  confirm the host is up and the agent was stopped on purpose.
+severity: medium
+risk: 25
+techniques:
+  - {id: T1562.001, tactic: defense-evasion}
+kind: stream
+detection:
+  selection:
+    kind: edr.agent
+    action: agent_offline
+  condition: selection
+tests:
+  - events:
+      - {kind: edr.agent, source: server, action: agent_offline, host: web1}
+  - fires: 0
+    events:
+      - {kind: edr.agent, source: server, action: agent_online, host: web1}

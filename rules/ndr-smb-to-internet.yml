@@ -1,0 +1,33 @@
+id: ndr-smb-to-internet
+title: SMB or NetBIOS traffic to the internet
+description: >
+  An internal host opened a Windows file sharing connection (TCP 445 or 139) to an address
+  outside the private ranges. SMB never needs to leave a home or small office network; when
+  it does, a malicious link or document is usually harvesting NTLM credentials, or data is
+  being copied out.
+severity: medium
+risk: 25
+techniques:
+  - {id: T1048, tactic: exfiltration}
+  - {id: T1557, tactic: credential-access}
+kind: stream
+detection:
+  conn:
+    kind: [ndr.conn, ndr.flow, zeek.conn, suricata.flow]
+    destination.port: ["445", "139"]
+  from_inside:
+    src_ip|cidr: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+  to_inside:
+    dst_ip|cidr: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
+  condition: conn and from_inside and not to_inside
+tests:
+  - events:
+      - {kind: ndr.conn, src_ip: 192.168.1.20, dst_ip: 203.0.113.80, destination.port: 445, conn.state: S0}
+  - name: file sharing inside the network is normal
+    fires: 0
+    events:
+      - {kind: ndr.conn, src_ip: 192.168.1.20, dst_ip: 192.168.1.5, destination.port: 445, conn.state: SF}
+  - name: other ports to the internet are not SMB
+    fires: 0
+    events:
+      - {kind: ndr.conn, src_ip: 192.168.1.20, dst_ip: 203.0.113.80, destination.port: 443}

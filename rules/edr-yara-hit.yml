@@ -1,0 +1,22 @@
+id: edr-yara-hit
+title: Malware signature matched on a file
+description: >
+  A YARA rule from the agent policy matched a file on the host. YARA rules describe known
+  malware families and tools, so a hit means the file is probably malicious and the host may
+  have been used to download or stage it.
+severity: high
+risk: 50
+techniques:
+  - {id: T1105, tactic: command-and-control}
+kind: stream
+detection:
+  selection:
+    kind: edr.detection
+    detection.name: yara
+  condition: selection
+tests:
+  - events:
+      - {kind: edr.detection, source: agent, action: detection, host: web1, detection.name: yara, yara.rule: linux_miner, file.path: /tmp/xmrig}
+  - fires: 0
+    events:
+      - {kind: edr.detection, source: agent, action: detection, host: web1, detection.name: canary}
