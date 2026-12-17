@@ -59,7 +59,7 @@ test('entity and event-id searches', () => {
   assert.equal(u.entityQuery('user:bob'), 'user=bob');
   assert.equal(u.entityQuery('ip:10.0.0.1'), 'src_ip=10.0.0.1 OR dst_ip=10.0.0.1');
   assert.equal(u.entityQuery('ip:2001:db8::42'), 'src_ip="2001:db8::42" OR dst_ip="2001:db8::42"');
-  assert.equal(u.entityQuery('domain:site.example'), 'domain=site.example OR dns.query=site.example OR url.domain=site.example');
+  assert.equal(u.entityQuery('domain:site.example'), 'domain=site.example OR dns.query=site.example OR dns.question.name=site.example OR url.domain=site.example OR http.host=site.example OR tls.client.server_name=site.example');
   assert.equal(u.entityQuery('hash:012abc'), 'hash=012abc OR file.sha256=012abc OR file.md5=012abc');
   assert.equal(u.entityQuery('host:workstation'), 'host=workstation');
   assert.equal(u.entityQuery('user:alice@example.org'), 'user="alice@example.org"');

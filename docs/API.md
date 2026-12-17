@@ -296,11 +296,19 @@ The query language's `geoip(<field>[, <attribute>])` eval function looks an addr
 | POST | `/api/users` | `{"username","password","role"}` | admin: 201 and the user; 400 when it exists or the password is under 12 characters |
 | PATCH | `/api/users/{name}` | `{"role"}` and/or `{"password"}` | admin: the user; a new password ends their sessions |
 | DELETE | `/api/users/{name}` | | admin: 204 |
-| GET | `/api/connectors` | | admin: `[{"name","kind":"webhook"\|"http"\|"unifi"\|"ssh-command","url","enabled","secret_set"}]` |
+| GET | `/api/connectors` | | admin: `[{"name","kind":"webhook"\|"http"\|"home-assistant"\|"unifi"\|"agent"\|"ssh-command","url","enabled","secret_set"}]` |
 | GET | `/api/connectors/{name}` | | admin: the connector |
 | PUT | `/api/connectors/{name}` | `{"url"?,"enabled"?,"secret"?,"kind"?}`; `kind` and `url` create one; the secret is write-only | admin: the connector |
 | DELETE | `/api/connectors/{name}` | | admin: 204 |
 | GET | `/api/audit?limit=` | | admin: `[{"time","user","action","target","detail"}]`, newest first |
+
+### Home Assistant notifications
+
+The risk threshold and confirmed IOC playbooks use a connector named `home-assistant`. Create it with `PUT /api/connectors/home-assistant`. Set `kind` to `home-assistant`, `url` to the HTTPS origin such as `https://ha.example.org:8123`, and `secret` to a dedicated Home Assistant user's token. For a private certificate authority, set `detect.home_assistant_ca_file` to a readable PEM file and restart SecOps. This trust applies only to Home Assistant. Never put a credential in the URL.
+
+The connector sends the rendered message to `persistent_notification.create`. A repeat for the same playbook and incident updates its notice. An unconfirmed IOC adds a note without notifying. Delivery failures stay in the playbook run. A dry run sends nothing. Check the notification in Home Assistant when verifying a real delivery.
+
+For any connector with a saved secret, changing the URL or kind requires submitting the secret again. Send `{"enabled":false}` to disable delivery without changing credentials. A playbook that tries to use a disabled connector records the failed step.
 
 ## Endpoints (fleet, response, storyline)
 

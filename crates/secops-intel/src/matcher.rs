@@ -10,7 +10,7 @@ use crate::model::{Ioc, IocType, url_host};
 use crate::sightings::NewSighting;
 use crate::store::{IocStore, ioc_ref};
 use ipnet::IpNet;
-use secops_core::{Alert, Event, Severity};
+use secops_core::{Alert, Event, Severity, entity::DOMAIN_FIELDS};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 use std::net::IpAddr;
@@ -25,14 +25,6 @@ const HUNT_ALERT_WINDOW: time::Duration = time::Duration::minutes(10);
 
 /// Event fields checked for each kind of indicator.
 const IP_FIELDS: &[&str] = &["src_ip", "dst_ip"];
-const DOMAIN_FIELDS: &[&str] = &[
-    "domain",
-    "dns.query",
-    "dns.question.name",
-    "url.domain",
-    "http.host",
-    "tls.client.server_name",
-];
 const URL_FIELDS: &[&str] = &["url", "url.full", "http.url"];
 const HASH_FIELDS: &[&str] = &[
     "hash",

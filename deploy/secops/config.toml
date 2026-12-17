@@ -36,6 +36,8 @@ rules_dir = "/usr/local/share/airgap-secops/rules"
 playbooks_dir = "/usr/local/share/airgap-secops/playbooks"
 # Risk score at which an entity raises a risk threshold alert.
 risk_threshold = 100
+# For Home Assistant on an internal CA, trust this PEM only for its notifications.
+# home_assistant_ca_file = "/etc/airgap-secops/home-assistant-ca.pem"
 
 [intel]
 # Feed files dropped here (one folder per feed) are imported every scan.

@@ -83,6 +83,8 @@ pub struct Detect {
     pub rules_dir: PathBuf,
     pub playbooks_dir: PathBuf,
     pub risk_threshold: u32,
+    /// Additional trusted PEM roots for the Home Assistant connector only.
+    pub home_assistant_ca_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -256,6 +258,7 @@ impl Default for Detect {
             rules_dir: "rules".into(),
             playbooks_dir: "playbooks".into(),
             risk_threshold: 100,
+            home_assistant_ca_file: None,
         }
     }
 }

@@ -170,7 +170,7 @@ impl Event {
         }
         for (k, v) in &self.fields {
             match k.as_str() {
-                "domain" | "dns.query" | "url.domain" => {
+                field if entity::DOMAIN_FIELDS.contains(&field) && !v.trim().is_empty() => {
                     out.push(Entity::new(EntityKind::Domain, v))
                 }
                 "hash" | "file.sha256" | "file.md5" => out.push(Entity::new(EntityKind::Hash, v)),
@@ -298,6 +298,26 @@ mod tests {
         let ents = e.entities();
         assert_eq!(ents.len(), 3);
         assert!(ents.contains(&Entity::new(EntityKind::Domain, "evil.example")));
+    }
+
+    #[test]
+    fn domain_aliases_reach_the_same_incident_once() {
+        let mut event = Event::new("sensor", "", "");
+        for field in entity::DOMAIN_FIELDS {
+            event.fields.insert((*field).into(), "Example.Test".into());
+            assert_eq!(
+                event.entities(),
+                [Entity::new(EntityKind::Domain, "example.test")]
+            );
+            event.fields.clear();
+        }
+        event
+            .fields
+            .insert("dns.query".into(), "example.test".into());
+        event
+            .fields
+            .insert("dns.question.name".into(), "EXAMPLE.TEST".into());
+        assert_eq!(event.entities().len(), 1);
     }
 
     #[test]

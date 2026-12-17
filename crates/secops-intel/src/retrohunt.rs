@@ -53,7 +53,7 @@ fn clauses(i: &Ioc) -> Vec<String> {
     let v = term(&i.value);
     let fields: &[&str] = match i.ioc_type {
         IocType::Ip => &["src_ip", "dst_ip"],
-        IocType::Domain => &["domain", "dns.query", "url.domain"],
+        IocType::Domain => secops_core::entity::DOMAIN_FIELDS,
         IocType::Url => &["url", "url.full", "http.url"],
         IocType::Hash => &["hash", "file.sha256", "file.sha1", "file.md5"],
         IocType::Email => &["email", "email.from", "email.to", "email.sender"],
@@ -287,6 +287,7 @@ mod tests {
             "{t}"
         );
         assert!(t.contains("url=\"http://evil.example/a b\""), "{t}");
+        assert!(t.contains("dns.question.name=evil.example"), "{t}");
         assert!(t.contains("src_ip=\"2001:db8::1\""), "{t}");
         assert!(!t.contains(" AND "));
     }

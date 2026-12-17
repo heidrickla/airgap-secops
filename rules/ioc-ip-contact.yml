@@ -17,9 +17,14 @@ detection:
     - src_ip|re: ".+"
     - dst_ip|re: ".+"
   is_dns:
-    kind: dns
+    - dns.query|re: ".+"
+    - dns.question.name|re: ".+"
+    - kind: [dns, ndr.dns, zeek.dns, suricata.dns]
   condition: tagged and has_ip and not is_dns
 tests:
+  - fires: 0
+    events:
+      - {kind: ndr.dns, host: sensor, src_ip: 192.0.2.1, dns.question.name: match.test, tags: ["ioc:manual"]}
   - events:
       - {kind: nftables, action: connection_blocked, src_ip: 203.0.113.99, dst_ip: 10.0.0.2, tags: ["ioc:feodo"]}
   - fires: 0

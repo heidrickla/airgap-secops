@@ -3,6 +3,16 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+/// Domain aliases used by the feed matcher, incident entities and history searches.
+pub const DOMAIN_FIELDS: &[&str] = &[
+    "domain",
+    "dns.query",
+    "dns.question.name",
+    "url.domain",
+    "http.host",
+    "tls.client.server_name",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EntityKind {

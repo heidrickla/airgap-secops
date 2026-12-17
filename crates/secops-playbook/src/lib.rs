@@ -9,6 +9,7 @@ pub mod agent;
 mod connector;
 mod context;
 mod graph;
+mod home_assistant;
 mod model;
 mod runner;
 mod script;
@@ -28,6 +29,7 @@ pub use connector::{
 };
 pub use context::{EmailRequest, Enrichment, IncidentChange, RunContext, TimelineKind};
 pub use graph::{Graph, GraphEdge, GraphNode, from_graph, to_graph};
+pub use home_assistant::{HomeAssistant, origin as home_assistant_origin};
 pub use model::{Playbook, Step, StepKind, Trigger, parse_range};
 pub use runner::{Run, RunStatus, Runner, StepRecord, get_run, list_runs, mark_interrupted};
 pub use script::{ScriptLimits, eval_condition, run_script};

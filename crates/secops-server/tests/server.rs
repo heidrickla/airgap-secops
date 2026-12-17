@@ -171,6 +171,54 @@ fn count(result: &Value) -> u64 {
     result["rows"][0]["count"].as_u64().unwrap_or(0)
 }
 
+#[tokio::test]
+async fn a_notification_token_stays_bound_to_its_destination() {
+    let mut s = Server::start().await;
+    s.login().await;
+    let path = "/api/connectors/home-assistant";
+    let mut body = json!({"kind":"home-assistant","url":"https://ha.example.test"});
+    assert_eq!(
+        s.call(Method::PUT, path, Some(body.clone())).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    body["secret"] = json!("synthetic-one");
+    let saved = s.call(Method::PUT, path, Some(body)).await;
+    assert_eq!(saved.status, StatusCode::OK);
+    assert_eq!(saved.body["secret_set"], true);
+    assert!(saved.body.get("secret").is_none());
+    let original = secops_playbook::get_connector(&s.app.db(), "home-assistant").unwrap();
+    for change in [
+        json!({"url":"https://other.example.test"}),
+        json!({"kind":"http"}),
+        json!({"secret":"   "}),
+        json!({"url":"http://ha.example.test","secret":"synthetic-two"}),
+    ] {
+        assert_eq!(
+            s.call(Method::PUT, path, Some(change)).await.status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let update = s
+        .call(
+            Method::PUT,
+            path,
+            Some(json!({"url":"https://HA.example.test:443/","enabled":false,"secret":""})),
+        )
+        .await;
+    assert_eq!(update.body["enabled"], false);
+    assert_eq!(
+        secops_playbook::get_connector(&s.app.db(), "home-assistant").unwrap(),
+        original
+    );
+    let rotated = s
+        .call(Method::PUT, path, Some(json!({"secret":"synthetic-two"})))
+        .await;
+    assert_eq!(rotated.body["enabled"], false);
+    let current = secops_playbook::get_connector(&s.app.db(), "home-assistant").unwrap();
+    assert_ne!(current.secret_ref, original.secret_ref);
+    s.bg.take().unwrap().shutdown(&s.app).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_server_end_to_end() {
     let mut s = Server::start().await;

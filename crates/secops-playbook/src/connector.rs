@@ -16,6 +16,8 @@ pub enum ConnectorKind {
     Webhook,
     #[serde(rename = "http")]
     Http,
+    #[serde(rename = "home-assistant")]
+    HomeAssistant,
     #[serde(rename = "unifi")]
     Unifi,
     #[serde(rename = "ssh-command")]
@@ -30,6 +32,7 @@ impl ConnectorKind {
         match self {
             ConnectorKind::Webhook => "webhook",
             ConnectorKind::Http => "http",
+            ConnectorKind::HomeAssistant => "home-assistant",
             ConnectorKind::Unifi => "unifi",
             ConnectorKind::SshCommand => "ssh-command",
             ConnectorKind::Agent => "agent",
@@ -40,6 +43,7 @@ impl ConnectorKind {
         Some(match s {
             "webhook" => ConnectorKind::Webhook,
             "http" => ConnectorKind::Http,
+            "home-assistant" => ConnectorKind::HomeAssistant,
             "unifi" => ConnectorKind::Unifi,
             "ssh-command" => ConnectorKind::SshCommand,
             "agent" => ConnectorKind::Agent,
@@ -224,6 +228,10 @@ impl ConnectorHub {
         backends.insert(ConnectorKind::Webhook, Box::new(HttpBackend));
         backends.insert(ConnectorKind::Http, Box::new(HttpBackend));
         backends.insert(
+            ConnectorKind::HomeAssistant,
+            Box::new(crate::HomeAssistant::default()),
+        );
+        backends.insert(
             ConnectorKind::Unifi,
             Box::new(NotConfigured(ConnectorKind::Unifi)),
         );
@@ -273,6 +281,9 @@ pub(crate) fn init(conn: &Connection) -> Result<()> {
 }
 
 pub fn put_connector(conn: &Connection, c: &Connector) -> Result<()> {
+    if c.kind == ConnectorKind::HomeAssistant {
+        crate::home_assistant::origin(&c.base_url).map_err(PlaybookError::Invalid)?;
+    }
     if c.name.trim().is_empty() || c.base_url.trim().is_empty() {
         return Err(PlaybookError::Invalid(
             "a connector needs a name and a base URL".into(),

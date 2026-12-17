@@ -123,7 +123,7 @@ export function entityQuery(s) {
   const term = /^[\w.-]+$/.test(value) ? value : JSON.stringify(value);
   let fields = [kind];
   if (kind === 'ip') fields = ['src_ip', 'dst_ip'];
-  if (kind === 'domain') fields = ['domain', 'dns.query', 'url.domain'];
+  if (kind === 'domain') fields = ['domain', 'dns.query', 'dns.question.name', 'url.domain', 'http.host', 'tls.client.server_name'];
   if (kind === 'hash') fields = ['hash', 'file.sha256', 'file.md5'];
   return fields.map(field => `${field}=${term}`).join(' OR ');
 }

@@ -213,17 +213,17 @@ fn build_processor(ing: &config::Ingest) -> anyhow::Result<Processor> {
     })
 }
 
-/// Connector secrets live in `srv_connectors`; a connector refers to its own
-/// as `connector:<name>`.
+/// Match the exact reference, including legacy connector:<name> values. A
+/// request holding an old URL must never resolve a newly installed token.
 struct DbSecrets(Mutex<Connection>);
 
 impl SecretResolver for DbSecrets {
     fn resolve(&self, reference: &str) -> Option<String> {
-        let name = reference.strip_prefix("connector:")?;
         let c = self.0.lock().unwrap_or_else(|p| p.into_inner());
         c.query_row(
-            "SELECT secret FROM srv_connectors WHERE name = ?1",
-            [name],
+            "SELECT secret FROM srv_connectors JOIN pb_connectors USING(name)
+             WHERE secret_ref = ?1 AND enabled",
+            [reference],
             |r| r.get::<_, Option<String>>(0),
         )
         .ok()
@@ -355,6 +355,14 @@ impl App {
 
         let processor = build_processor(&cfg.ingest)?;
         let mut hub = ConnectorHub::new(Box::new(DbSecrets(Mutex::new(db::open(&db_path)?))));
+        if let Some(path) = &cfg.detect.home_assistant_ca_file {
+            hub.register(
+                secops_playbook::ConnectorKind::HomeAssistant,
+                Box::new(secops_playbook::HomeAssistant {
+                    ca_file: Some(path.clone()),
+                }),
+            );
+        }
         let fleet = crate::edr::build(&cfg, &db_path)?;
         let deception = crate::deception::build(&cfg, &db_path, &fleet)?;
         crate::edr::install_connector(&conn)?;
@@ -1111,6 +1119,42 @@ impl RunContext for Ctx<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connector_token_follows_the_current_reference_only() {
+        let db = Connection::open_in_memory().unwrap();
+        db::init(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO pb_connectors VALUES ('ha', 'home-assistant', 'https://ha.test', 'connector:ha');
+             INSERT INTO srv_connectors VALUES ('ha', 1, 'test-one');"
+        ).unwrap();
+        let resolver = DbSecrets(Mutex::new(db));
+        assert_eq!(
+            resolver.resolve("connector:ha").as_deref(),
+            Some("test-one")
+        );
+        resolver
+            .0
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "UPDATE pb_connectors SET secret_ref='connector:ha:new';
+             UPDATE srv_connectors SET secret='test-two';",
+            )
+            .unwrap();
+        assert_eq!(resolver.resolve("connector:ha"), None);
+        assert_eq!(
+            resolver.resolve("connector:ha:new").as_deref(),
+            Some("test-two")
+        );
+        resolver
+            .0
+            .lock()
+            .unwrap()
+            .execute("UPDATE srv_connectors SET enabled=0", [])
+            .unwrap();
+        assert_eq!(resolver.resolve("connector:ha:new"), None);
+    }
 
     #[test]
     fn alert_events_carry_the_rule_and_incident() {

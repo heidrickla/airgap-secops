@@ -50,7 +50,11 @@ pub fn entity_query(e: &Entity) -> String {
         EntityKind::Host => format!("host={v}"),
         EntityKind::User => format!("user={v}"),
         EntityKind::Process => format!("process={v}"),
-        EntityKind::Domain => format!("domain={v} OR dns.query={v} OR url.domain={v}"),
+        EntityKind::Domain => secops_core::entity::DOMAIN_FIELDS
+            .iter()
+            .map(|field| format!("{field}={v}"))
+            .collect::<Vec<_>>()
+            .join(" OR "),
         EntityKind::Hash => format!("hash={v} OR file.sha256={v} OR file.md5={v}"),
     }
 }

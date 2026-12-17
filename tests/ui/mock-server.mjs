@@ -230,7 +230,7 @@ export function sampleState(now = Date.now()) {
       { id: 'estate', name: 'Estate', panels: [{ id: 'p5', title: 'Latest events', query: '* | head 10', range: '-1h', viz: 'table', w: 12, h: 3 }] },
     ],
     users: [{ username: 'admin', role: 'admin', created: iso(now - 90 * DAY) }, { username: 'analyst', role: 'analyst', created: iso(now - 60 * DAY) }, { username: 'viewer', role: 'viewer', created: iso(now - 30 * DAY) }],
-    connectors: [{ name: 'unifi', kind: 'unifi', url: 'https://10.0.10.1', enabled: true, secret_set: true }, { name: 'home-assistant', kind: 'webhook', url: 'http://ha.example:8123/api/webhook/soc', enabled: true, secret_set: false }],
+    connectors: [{ name: 'unifi', kind: 'unifi', url: 'https://10.0.10.1', enabled: true, secret_set: true }, { name: 'home-assistant', kind: 'home-assistant', url: 'https://ha.example:8123', enabled: true, secret_set: true }],
     audit: [
       { time: iso(now - 30 * MIN), user: 'alice', action: 'incident.note', target: 'INC-0041', detail: 'added a note' },
       { time: iso(now - 2 * HOUR), user: 'admin', action: 'rule.update', target: 'ssh-bruteforce', detail: 'threshold 5 to 8' },

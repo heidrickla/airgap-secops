@@ -102,43 +102,67 @@ pub async fn put(
             "connector names are letters, digits, dots, dashes and underscores",
         ));
     }
-    let db = app.db();
-    let existing = secops_playbook::get_connector(&db, &name).ok();
-    let created = existing.is_none();
-    let mut c = match existing {
-        Some(c) => c,
-        None => Connector {
-            name: name.clone(),
-            kind: b
-                .kind
-                .ok_or_else(|| ApiError::bad("a new connector needs a kind and a url"))?,
-            base_url: String::new(),
-            secret_ref: None,
-        },
+    let mut db = app.db();
+    let tx = db.transaction()?;
+    let existing = match secops_playbook::get_connector(&tx, &name) {
+        Ok(c) => Some(c),
+        Err(secops_playbook::PlaybookError::NotFound(_)) => None,
+        Err(e) => return Err(e.into()),
     };
-    if let Some(k) = b.kind {
-        c.kind = k;
-    }
-    if let Some(u) = &b.url {
-        c.base_url = u.trim().to_owned();
-    }
+    let created = existing.is_none();
     let secret = b.secret.filter(|x| !x.is_empty());
-    if secret.is_some() {
-        c.secret_ref = Some(format!("connector:{name}"));
+    let kind = b
+        .kind
+        .or_else(|| existing.as_ref().map(|c| c.kind))
+        .ok_or_else(|| ApiError::bad("a new connector needs a kind and a url"))?;
+    let mut url = b
+        .url
+        .as_deref()
+        .map(str::trim)
+        .or_else(|| existing.as_ref().map(|c| c.base_url.as_str()))
+        .ok_or_else(|| ApiError::bad("a new connector needs a kind and a url"))?
+        .to_owned();
+    let has_secret = existing.as_ref().is_some_and(|c| c.secret_ref.is_some());
+    if kind == ConnectorKind::HomeAssistant {
+        url = secops_playbook::home_assistant_origin(&url)
+            .map_err(ApiError::bad)?
+            .origin()
+            .ascii_serialization();
+        if secret
+            .as_ref()
+            .is_some_and(|s| !s.bytes().all(|b| b.is_ascii_graphic()))
+            || (secret.is_none() && !has_secret)
+        {
+            return Err(ApiError::bad(
+                "Home Assistant needs a token without whitespace",
+            ));
+        }
     }
-    secops_playbook::put_connector(&db, &c)?;
-    db.execute(
-        "INSERT INTO srv_connectors (name, enabled) VALUES (?1, ?2)
-         ON CONFLICT(name) DO UPDATE SET enabled = COALESCE(?3, enabled)",
-        params![name, b.enabled.unwrap_or(true), b.enabled],
+    if let Some(old) = &existing
+        && has_secret
+        && secret.is_none()
+        && (kind != old.kind || url != old.base_url)
+    {
+        return Err(ApiError::bad(
+            "enter the secret again to change the connector URL or kind",
+        ));
+    }
+    let c = Connector {
+        name: name.clone(),
+        kind,
+        base_url: url,
+        secret_ref: secret
+            .as_ref()
+            .map(|_| format!("connector:{name}:{}", uuid::Uuid::now_v7())),
+    };
+    secops_playbook::put_connector(&tx, &c)?;
+    tx.execute(
+        "INSERT INTO srv_connectors (name, enabled, secret) VALUES (?1, COALESCE(?2, 1), ?3)
+         ON CONFLICT(name) DO UPDATE SET enabled = COALESCE(?2, enabled), secret = COALESCE(?3, secret)",
+        params![name, b.enabled, secret],
     )?;
-    if let Some(sec) = &secret {
-        db.execute(
-            "UPDATE srv_connectors SET secret = ?2 WHERE name = ?1",
-            params![name, sec],
-        )?;
-    }
-    let out = view(&db, &c);
+    let out = view(&tx, &c);
+    tx.commit()?;
     drop(db);
     let mut detail = vec![format!("url {}", c.base_url)];
     if let Some(e) = b.enabled {
@@ -171,10 +195,12 @@ pub async fn delete(
 ) -> ApiResult<Response> {
     let s = a.require(Role::Admin)?.clone();
     {
-        let db = app.db();
-        secops_playbook::get_connector(&db, &name)?;
-        secops_playbook::delete_connector(&db, &name)?;
-        db.execute("DELETE FROM srv_connectors WHERE name = ?1", [&name])?;
+        let mut db = app.db();
+        let tx = db.transaction()?;
+        secops_playbook::get_connector(&tx, &name)?;
+        secops_playbook::delete_connector(&tx, &name)?;
+        tx.execute("DELETE FROM srv_connectors WHERE name = ?1", [&name])?;
+        tx.commit()?;
     }
     app.audit(&s.username, "connector.delete", &name, "");
     Ok(StatusCode::NO_CONTENT.into_response())

@@ -14,9 +14,12 @@ detection:
     tags|contains: "ioc:"
   dns:
     - dns.query|re: ".+"
-    - kind: dns
+    - dns.question.name|re: ".+"
+    - kind: [dns, ndr.dns, zeek.dns, suricata.dns]
   condition: tagged and dns
 tests:
+  - events:
+      - {kind: ndr.dns, host: sensor, src_ip: 192.0.2.1, dns.question.name: match.test, tags: ["ioc:manual"]}
   - events:
       - {kind: dns, host: pc1, src_ip: 10.0.0.77, dns.query: evil.example, tags: ["ioc:abuse-ch"]}
   - fires: 0
