@@ -6,6 +6,32 @@ import { findChrome, launch, visit, evalJs, signIn, PAGES } from './browser-lib.
 
 const chrome = findChrome();
 
+test('review shows the exact request before a decision and both pages serve the site icon', { skip: chrome ? false : 'no chrome installed', timeout: 45000 }, async () => {
+  const mock = createMock();
+  const base = await mock.listen(0);
+  const b = await launch(chrome);
+  try {
+    await signIn(b, base);
+    await visit(b, base + '/index.html#/playbooks');
+    const prompt = "Block 203.0.113.7 on gw?";
+    assert.equal(await evalJs(b, "document.querySelector('#runs [data-prompt]')?.textContent"), prompt);
+    await evalJs(b, "document.querySelector('[data-appr][data-v=\"0\"]').click()");
+    const text = await evalJs(b, "document.querySelector('dialog[open]').textContent");
+    assert.ok(text.includes(prompt));
+    assert.doesNotMatch(text, /stops at this step/);
+    for (const path of ['index.html', 'login.html']) {
+      const resp = await fetch(base + '/' + path);
+      assert.match(await resp.text(), /rel="icon" href="favicon.svg"/);
+    }
+    const icon = await fetch(base + '/favicon.svg');
+    assert.equal(icon.status, 200);
+    assert.match(icon.headers.get('content-type'), /image\/svg/);
+  } finally {
+    await b.close();
+    await mock.close();
+  }
+});
+
 test('every page renders without console errors and fits a 390 px screen', { skip: chrome ? false : 'no chrome installed', timeout: 240000 }, async () => {
   const mock = createMock();
   const base = await mock.listen(0);

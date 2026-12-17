@@ -614,6 +614,126 @@ steps:
 "#;
 
 #[test]
+fn review_keeps_the_alert_target_and_event_through_approval() {
+    let c = db();
+    let ctx = FakeCtx::new(false);
+    let runner = Runner::new(&c, &ctx);
+    let p = shipped()
+        .into_iter()
+        .find(|p| p.id == "new-admin-account-review")
+        .unwrap();
+    let mut a = alert("new-user-account");
+    a.title = "New local account".into();
+    a.entities = vec![
+        Entity::new(EntityKind::User, "service"),
+        Entity::new(EntityKind::Host, "z-server"),
+    ];
+    let run = runner
+        .start(&p, Some(ctx.incident), Some(&a), false, "amy")
+        .unwrap();
+    assert_eq!(
+        run.prompt.as_deref(),
+        Some("New local account. Disable service on z-server?")
+    );
+    assert!(ctx.calls().is_empty());
+    let kept = runner
+        .approve(run.id, false, "required service", "bob")
+        .unwrap();
+    assert_eq!(kept.steps.last().unwrap().name, "keep_note");
+    assert!(ctx.calls().is_empty());
+    a.rule_id = "user-added-admin-group".into();
+    a.title = "Added to administrators".into();
+    let run = runner
+        .start(&p, Some(ctx.incident), Some(&a), false, "amy")
+        .unwrap();
+    assert_eq!(
+        run.prompt.as_deref(),
+        Some("Added to administrators. Disable service on z-server?")
+    );
+    runner.approve(run.id, true, "", "bob").unwrap();
+    let calls = ctx.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].1.body["host"], "z-server");
+    assert_eq!(calls[0].1.body["user"], "service");
+}
+
+#[test]
+fn review_requires_one_identifiable_account_and_host_on_the_alert() {
+    let c = db();
+    let ctx = FakeCtx::new(false);
+    let runner = Runner::new(&c, &ctx);
+    let p = shipped()
+        .into_iter()
+        .find(|p| p.id == "new-admin-account-review")
+        .unwrap();
+    let u = Entity::new(EntityKind::User, "service");
+    let h = Entity::new(EntityKind::Host, "soc");
+    let mut a = alert("new-user-account");
+    for entities in [
+        vec![u.clone()],
+        vec![h.clone()],
+        vec![
+            u.clone(),
+            h.clone(),
+            Entity::new(EntityKind::User, "second"),
+        ],
+        vec![
+            u.clone(),
+            h.clone(),
+            Entity::new(EntityKind::Host, "second"),
+        ],
+    ] {
+        a.entities = entities;
+        let run = runner
+            .start(&p, Some(ctx.incident), Some(&a), false, "amy")
+            .unwrap();
+        assert_eq!(run.status, RunStatus::Done, "{:?}", run.error);
+        assert_eq!(run.steps.last().unwrap().name, "manual_review");
+        assert!(run.prompt.is_none());
+    }
+    assert!(ctx.calls().is_empty());
+    let manual = pb(
+        "id: manual\nname: Manual\ntrigger: {type: manual}\nsteps:\n- {id: ask, kind: approve, prompt: '{{entities.host.0}}'}",
+    );
+    let run = runner
+        .start(&manual, Some(ctx.incident), None, false, "amy")
+        .unwrap();
+    assert_eq!(run.prompt.as_deref(), Some("web1"));
+    a.entities = vec![Entity::new(EntityKind::Host, "z-first"), h];
+    let run = runner
+        .start(&manual, Some(ctx.incident), Some(&a), false, "amy")
+        .unwrap();
+    assert_eq!(run.prompt.as_deref(), Some("z-first"));
+}
+
+#[test]
+fn review_losing_a_concurrent_decision_never_runs_the_action() {
+    let c = db();
+    let ctx = FakeCtx::new(false);
+    let runner = Runner::new(&c, &ctx);
+    let run = runner
+        .start(
+            &pb(APPROVAL_PB),
+            Some(ctx.incident),
+            Some(&alert("x")),
+            false,
+            "amy",
+        )
+        .unwrap();
+    // A different analyst has already claimed this step but has yet to finish the run.
+    c.execute(
+        "UPDATE pb_steps SET status = 'rejected' WHERE run_id = ?1 AND step_id = 'ask'",
+        [run.id.to_string()],
+    )
+    .unwrap();
+    assert!(matches!(
+        runner.approve(run.id, true, "", "bob"),
+        Err(PlaybookError::NotWaiting)
+    ));
+    assert!(ctx.calls().is_empty());
+}
+
+#[test]
 fn an_approve_step_pauses_the_run_and_approval_resumes_it() {
     let c = db();
     let ctx = FakeCtx::new(false);

@@ -3360,7 +3360,7 @@ dependencies = [
 
 [[package]]
 name = "secops-agent"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3394,7 +3394,7 @@ dependencies = [
 
 [[package]]
 name = "secops-analyst"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rand 0.9.5",
  "regex",
@@ -3414,7 +3414,7 @@ dependencies = [
 
 [[package]]
 name = "secops-case"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rusqlite",
  "secops-core",
@@ -3427,7 +3427,7 @@ dependencies = [
 
 [[package]]
 name = "secops-contain"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "hex",
  "ipnet",
@@ -3447,7 +3447,7 @@ dependencies = [
 
 [[package]]
 name = "secops-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -3461,7 +3461,7 @@ dependencies = [
 
 [[package]]
 name = "secops-crown"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rusqlite",
  "secops-core",
@@ -3478,7 +3478,7 @@ dependencies = [
 
 [[package]]
 name = "secops-deceive"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -3494,7 +3494,7 @@ dependencies = [
 
 [[package]]
 name = "secops-detect"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "ipnet",
  "proptest",
@@ -3512,7 +3512,7 @@ dependencies = [
 
 [[package]]
 name = "secops-edr"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "hex",
  "rand 0.9.5",
@@ -3532,14 +3532,14 @@ dependencies = [
 
 [[package]]
 name = "secops-emulate"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "secops-filter"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "regex",
  "rusqlite",
@@ -3557,7 +3557,7 @@ dependencies = [
 
 [[package]]
 name = "secops-geo"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "flate2",
  "ipnet",
@@ -3578,7 +3578,7 @@ dependencies = [
 
 [[package]]
 name = "secops-hunt"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "regex",
  "serde",
@@ -3587,7 +3587,7 @@ dependencies = [
 
 [[package]]
 name = "secops-ingest"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "axum",
  "flate2",
@@ -3612,7 +3612,7 @@ dependencies = [
 
 [[package]]
 name = "secops-integrity"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -3632,7 +3632,7 @@ dependencies = [
 
 [[package]]
 name = "secops-intel"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.22.1",
  "csv",
@@ -3659,7 +3659,7 @@ dependencies = [
 
 [[package]]
 name = "secops-ndr"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3690,7 +3690,7 @@ dependencies = [
 
 [[package]]
 name = "secops-notify"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "hex",
  "lettre",
@@ -3709,7 +3709,7 @@ dependencies = [
 
 [[package]]
 name = "secops-playbook"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "reqwest",
  "rhai",
@@ -3725,7 +3725,7 @@ dependencies = [
 
 [[package]]
 name = "secops-query"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "proptest",
  "regex",
@@ -3740,7 +3740,7 @@ dependencies = [
 
 [[package]]
 name = "secops-server"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "argon2",
@@ -3800,7 +3800,7 @@ dependencies = [
 
 [[package]]
 name = "secops-sigma"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -3821,7 +3821,7 @@ dependencies = [
 
 [[package]]
 name = "secops-store"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "proptest",
  "regex",
@@ -3837,7 +3837,7 @@ dependencies = [
 
 [[package]]
 name = "secops-update"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3861,7 +3861,7 @@ dependencies = [
 
 [[package]]
 name = "secops-validate"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "ipnet",
  "rusqlite",
@@ -3878,7 +3878,7 @@ dependencies = [
 
 [[package]]
 name = "secops-winlog"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "roxmltree",
  "secops-core",

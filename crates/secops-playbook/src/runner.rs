@@ -271,7 +271,10 @@ impl<'a> Runner<'a> {
         let now = self.ctx.now();
         let output = json!({"approved": approve, "comment": comment, "by": username});
         let status = if approve { "approved" } else { "rejected" };
-        self.conn.execute(
+        // A decision and the transition out of waiting must survive together.
+        // Release the database before invoking any external action.
+        let tx = self.conn.unchecked_transaction()?;
+        let claimed = tx.execute(
             "UPDATE pb_steps SET status = ?3, output = ?4, time = ?5
              WHERE run_id = ?1 AND step_id = ?2 AND status = 'waiting_approval'",
             params![
@@ -282,9 +285,14 @@ impl<'a> Runner<'a> {
                 ts(now)
             ],
         )?;
-        st.vars["steps"][&step_id] = output.clone();
+        if claimed != 1 {
+            return Err(PlaybookError::NotWaiting);
+        }
+        st.vars["steps"][&step_id] = output;
         st.status = RunStatus::Running;
         st.waiting_step = None;
+        self.save(&st)?;
+        tx.commit()?;
         if let Some(inc) = st.incident {
             let text = format!(
                 "{} by {username}{}",
@@ -334,7 +342,6 @@ impl<'a> Runner<'a> {
             };
             match self.exec(st, &step) {
                 Ok(o) => {
-                    let waiting = matches!(o.flow, Flow::Wait);
                     self.record(st, &step, o.status, &o.output)?;
                     st.vars["steps"][&step.id] = o.output;
                     match o.flow {
@@ -346,9 +353,7 @@ impl<'a> Runner<'a> {
                         }
                         Flow::Next(n) => current = n,
                     }
-                    if !waiting {
-                        self.save(st)?;
-                    }
+                    self.save(st)?;
                 }
                 Err(e) => {
                     let output = json!({"error": e});
@@ -709,20 +714,22 @@ fn skipped(why: &str, next: &Option<String>) -> std::result::Result<Outcome, Str
     })
 }
 
-/// Entities from the alert and the incident, without duplicates.
+/// An alert owns its targets. Other events in the incident are context only.
+/// Preserve source order so `entities.ip.0` stays the same through approval.
 fn entities_of(vars: &Value) -> Vec<Entity> {
-    let mut out: Vec<Entity> = Vec::new();
-    for path in ["alert.entities", "incident.entities"] {
-        if let Some(Value::Array(a)) = crate::template::lookup(vars, path) {
-            out.extend(
-                a.iter()
-                    .filter_map(|v| serde_json::from_value(v.clone()).ok()),
-            );
-        }
-    }
-    out.sort();
-    out.dedup();
-    out
+    let source = if vars["alert"].is_null() {
+        "incident"
+    } else {
+        "alert"
+    };
+    let mut seen = std::collections::HashSet::new();
+    vars[source]["entities"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| serde_json::from_value::<Entity>(v.clone()).ok())
+        .filter(|e| seen.insert(e.clone()))
+        .collect()
 }
 
 /// `{ip: ["1.2.3.4"], user: [...]}` so templates can say `entities.ip.0`.

@@ -1,11 +1,16 @@
 id: new-admin-account-review
-name: New admin account review
-description: A new privileged account appeared. Shows what the account did since, asks an analyst, and disables it through the SSH command connector only when approved.
+name: Account creation and admin group review
+description: Review a new local account or a change to admin group membership. Show recent activity and ask before disabling the account on the host in the alert.
 enabled: true
 trigger:
   type: alert
   rule_ids: [user-added-admin-group, new-user-account]
 steps:
+  - id: target
+    kind: condition
+    expr: 'alert != () && "user" in entities && entities.user.len() == 1 && entities.user[0] != "" && "host" in entities && entities.host.len() == 1 && entities.host[0] != ""'
+    then: history
+    else: manual_review
   - id: history
     kind: query
     query: 'user="{{entities.user.0}}" | stats count, dc(src_ip) as sources, values(action) as actions by host'
@@ -14,11 +19,11 @@ steps:
   - id: flag
     kind: set
     status: triage
-    add_tags: [privilege, review]
+    add_tags: [account, review]
     next: review
   - id: review
     kind: approve
-    prompt: 'Disable account {{entities.user.0}}? It was created with admin rights.'
+    prompt: '{{alert.title}}. Disable {{entities.user.0}} on {{entities.host.0}}?'
     on_reject: keep_note
     next: disable
   - id: disable
@@ -34,4 +39,7 @@ steps:
     text: 'Disabling {{entities.user.0}} on {{entities.host.0}} was requested.'
   - id: keep_note
     kind: note
-    text: 'An analyst reviewed {{entities.user.0}} and kept the account.'
+    text: 'An analyst reviewed {{entities.user.0}} on {{entities.host.0}} and kept the account.'
+  - id: manual_review
+    kind: note
+    text: 'Review the source event manually. Disabling an account requires an alert with one user and one host.'

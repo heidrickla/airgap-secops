@@ -16,7 +16,7 @@ function runsHTML(runs) {
       r.incident ? `<a href="${buildHash(['incidents', r.incident])}">${esc(typeof r.incident === 'number' ? incNumber(r.incident) : String(r.incident).slice(0, 8))}</a>` : '<span class="faint">none</span>',
       `<span class="pill ${RUN_CLASS[r.status] || 'unk'}">${esc(r.status.replace('_', ' '))}</span>`,
       { h: `<div class="run-steps">${r.steps.map((s) => `<span class="badge ${STEP_CLASS[s.status] || 'unk'}" title="${esc(s.output || '')}">${esc(s.name)}: ${esc(s.status)}</span>`).join('')}</div>`, c: 'wrap-any' },
-      r.status === 'waiting_approval' ? `<div class="btns"><button class="ok" data-appr="${esc(r.id)}" data-v="1">Approve</button><button class="danger" data-appr="${esc(r.id)}" data-v="0">Reject</button></div>` : '',
+      r.status === 'waiting_approval' ? { h: `<div data-prompt>${esc(r.prompt || 'No question supplied')}</div><div class="btns"><button class="ok" data-appr="${esc(r.id)}" data-v="1">Approve</button><button class="danger" data-appr="${esc(r.id)}" data-v="0">Reject</button></div>`, c: 'wrap-any' } : '',
     ]),
   });
 }
@@ -24,10 +24,14 @@ function runsHTML(runs) {
 function bindApproval(el, reload) {
   on(el, 'click', '[data-appr]', (ev, b) => {
     const approve = b.dataset.v === '1';
-    modal(`<h3>${approve ? 'Approve' : 'Reject'} this run</h3><p>${approve ? 'The waiting step will run and the playbook continues.' : 'The playbook stops at this step.'}</p><label class="field">Comment<input id="cm" placeholder="optional"></label><div class="btns" style="margin-top:var(--sp-3)"><button class="ghost" data-no>Cancel</button><button class="${approve ? 'ok' : 'danger'}" data-yes>${approve ? 'Approve' : 'Reject'}</button></div>`, (m) => {
+    const prompt = b.closest('tr').querySelector('[data-prompt]').textContent;
+    modal(`<h3>${approve ? 'Approve' : 'Reject'} this request</h3><p class="wrap-any">${esc(prompt)}</p><p>${approve ? 'The playbook will continue on its approved path.' : 'The playbook will follow its rejection path if configured, or stop here.'}</p><label class="field">Comment<input id="cm" placeholder="optional"></label><div class="btns" style="margin-top:var(--sp-3)"><button class="ghost" data-no>Cancel</button><button class="${approve ? 'ok' : 'danger'}" data-yes>${approve ? 'Approve' : 'Reject'}</button></div>`, (m) => {
       $('[data-no]', m).onclick = () => m.close();
-      $('[data-yes]', m).onclick = async () => {
+      const submit = $('[data-yes]', m);
+      submit.onclick = async () => {
+        submit.disabled = true;
         if (await attempt(() => api.post(`/api/runs/${encodeURIComponent(b.dataset.appr)}/approve`, { approve, comment: $('#cm', m).value }), approve ? 'Approved' : 'Rejected')) { m.close(); reload(); }
+        else submit.disabled = false;
       };
     });
   });

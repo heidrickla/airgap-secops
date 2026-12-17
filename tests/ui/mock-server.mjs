@@ -117,7 +117,7 @@ export function sampleState(now = Date.now()) {
     { id: 'new-admin-review', name: 'New admin account review', trigger: 'alert: new-admin-account', enabled: false, runs_24h: 0, yaml: 'trigger: alert\nsteps: []\n', graph: mkGraph([['q1', 'query', 'Who created it'], ['ap', 'approve', 'Approve disabling the account']]) },
   ];
   const runs = [
-    { id: uuid(901), playbook: 'brute-force-triage', incident: uuid(101), status: 'waiting_approval', steps: [{ name: 'Failed logins by source', status: 'done', output: '1 row' }, { name: 'Look up the source', status: 'done', output: 'listed on abuse.ch' }, { name: 'Known bad?', status: 'done', output: 'true' }, { name: 'Approve the block', status: 'waiting', output: 'block 203.0.113.7 on gw' }, { name: 'Block on the gateway', status: 'pending', output: '' }] },
+    { id: uuid(901), playbook: 'brute-force-triage', incident: uuid(101), status: 'waiting_approval', prompt: 'Block 203.0.113.7 on gw?', steps: [{ name: 'Failed logins by source', status: 'done', output: '1 row' }, { name: 'Look up the source', status: 'done', output: 'listed on abuse.ch' }, { name: 'Known bad?', status: 'done', output: 'true' }, { name: 'Approve the block', status: 'waiting', output: 'block 203.0.113.7 on gw' }, { name: 'Block on the gateway', status: 'pending', output: '' }] },
     { id: uuid(902), playbook: 'ioc-enrichment', incident: uuid(103), status: 'done', steps: [{ name: 'Enrich entities', status: 'done', output: '2 matches' }, { name: 'Add a note', status: 'done', output: '' }] },
     { id: uuid(903), playbook: 'brute-force-triage', incident: uuid(102), status: 'failed', steps: [{ name: 'Failed logins by source', status: 'failed', output: 'query timed out' }] },
   ];
@@ -336,7 +336,6 @@ export function createMock({ root = path.resolve(HERE, '../../ui'), now } = {}) 
       res.writeHead(code, { 'Content-Type': 'application/json', ...headers });
       return res.end(JSON.stringify(body));
     };
-    if (p === '/favicon.ico') { res.writeHead(204); return res.end(); }
     if (!p.startsWith('/api/')) return serveStatic(root, p, res);
 
     const chunks = [];
