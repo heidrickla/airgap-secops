@@ -40,6 +40,8 @@ fn token(kind: TokenKind, agent: Option<&str>) -> NewToken {
 
 fn agent_event(kind: &str, agent: &str, fields: &[(&str, &str)]) -> Event {
     let mut e = Event::new("agent", "web01", "touch");
+    e.time = NOW;
+    e.received = NOW;
     e.kind = kind.into();
     e.severity = Severity::High;
     e.src_ip = Some("10.0.0.66".into());
@@ -318,6 +320,7 @@ fn agent_reports_count_against_their_own_listeners_and_tokens() {
         (s.touches_24h, s.sources_24h, s.listeners, s.tokens),
         (4, 1, 1, 1)
     );
+    assert_eq!(d.prune(NOW + time::Duration::days(90), 90).unwrap(), 0);
     assert_eq!(d.prune(NOW + time::Duration::days(91), 90).unwrap(), 4);
 }
 

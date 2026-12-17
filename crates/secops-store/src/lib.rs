@@ -363,17 +363,17 @@ impl Store {
             return Ok(false);
         };
         let searcher = part.reader.searcher();
-        let addrs = searcher.search(
-            &tantivy::query::AllQuery,
-            &tantivy::collector::DocSetCollector,
-        )?;
-        for addr in addrs {
-            let doc: TantivyDocument = searcher.doc(addr)?;
-            visit(
-                doc.get_first(self.fields.json())
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(""),
-            );
+        // Read each stored block once, skipping deleted documents in this snapshot.
+        for segment in searcher.segment_readers() {
+            let reader = segment.get_store_reader(0)?;
+            for doc in reader.iter::<TantivyDocument>(segment.alive_bitset()) {
+                let doc = doc?;
+                visit(
+                    doc.get_first(self.fields.json())
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(""),
+                );
+            }
         }
         Ok(true)
     }

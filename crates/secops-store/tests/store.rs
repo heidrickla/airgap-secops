@@ -194,6 +194,82 @@ fn a_one_day_query_opens_only_that_day() {
 }
 
 #[test]
+fn day_documents_visits_each_live_committed_copy_in_one_day() {
+    use tantivy::{Index, TantivyDocument, Term};
+
+    let dir = tempfile::tempdir().unwrap();
+    let day = DAY0.date();
+    let store = Store::open(dir.path(), 30).unwrap();
+    assert_eq!(store.day_count(day).unwrap(), None);
+    assert!(
+        !store
+            .day_documents(day, &mut |_| panic!("missing day"))
+            .unwrap()
+    );
+    assert!(store.open_partitions().is_empty());
+
+    let mut keep = Event::new("test", "host", "unmodified");
+    keep.time = DAY0;
+    let mut replaced = Event::new("test", "host", "before");
+    replaced.time = DAY0 + Duration::seconds(1);
+    let mut other = Event::new("test", "host", "other day");
+    other.time = DAY0 + Duration::days(1);
+    store
+        .append(&[keep.clone(), replaced.clone(), other])
+        .unwrap();
+    store.commit().unwrap();
+    drop(store);
+
+    // Keep a deletion in the first segment while a later segment reuses the id.
+    {
+        let index = Index::open_in_dir(dir.path().join(secops_store::day_name(day))).unwrap();
+        let time = index.schema().get_field("time").unwrap();
+        let mut writer = index
+            .writer_with_num_threads::<TantivyDocument>(1, 20_000_000)
+            .unwrap();
+        writer.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
+        writer.delete_term(Term::from_field_i64(
+            time,
+            replaced.time.unix_timestamp() * 1_000_000,
+        ));
+        writer.commit().unwrap();
+        let reader = index.reader().unwrap();
+        assert!(
+            reader
+                .searcher()
+                .segment_readers()
+                .iter()
+                .any(|s| s.alive_bitset().is_some())
+        );
+    }
+    let store = Store::open(dir.path(), 30).unwrap();
+    replaced.message = "reinserted".into();
+    store.append(&[replaced.clone(), keep.clone()]).unwrap();
+    let documents = || {
+        let mut seen = Vec::new();
+        assert!(
+            store
+                .day_documents(day, &mut |s| seen.push(s.to_owned()))
+                .unwrap()
+        );
+        assert_eq!(store.day_count(day).unwrap(), Some(seen.len() as u64));
+        seen.sort();
+        seen
+    };
+    let kept = serde_json::to_string(&keep).unwrap();
+    assert_eq!(documents(), vec![kept.clone()]);
+    store.commit().unwrap();
+    let mut wanted = vec![
+        kept.clone(),
+        kept,
+        serde_json::to_string(&replaced).unwrap(),
+    ];
+    wanted.sort();
+    assert_eq!(documents(), wanted);
+    assert_eq!(store.open_partitions(), vec![day]);
+}
+
+#[test]
 fn get_finds_an_event_by_id() {
     let (_dir, store, events) = store_with_events();
     let wanted = &events[PER_DAY + 17];

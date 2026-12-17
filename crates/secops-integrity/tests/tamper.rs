@@ -1,10 +1,11 @@
 //! Covering tracks leaves visible gaps: each way of tampering with stored
 //! records is found with its position, and a retention drop is accepted.
 
+use proptest::prelude::*;
 use rusqlite::Connection;
 use secops_integrity::checkpoint::{self, WitnessKind};
 use secops_integrity::keys::{self, PublicKey, SigningKey};
-use secops_integrity::partitions::{self, PartitionSource};
+use secops_integrity::partitions::{self, Diff, Manifest, PartitionSource};
 use secops_integrity::{
     Deep, IssueKind, Level, Report, Stream, VerifyInput, chain, sources, witness,
 };
@@ -51,6 +52,100 @@ struct Fx {
 
 fn event(n: u32) -> String {
     format!(r#"{{"id":"0190a000-0000-7000-8000-{n:012}","message":"event {n}"}}"#)
+}
+
+fn manifest(rows: &[(u8, u8)]) -> Manifest {
+    let store = FakeStore::default();
+    let docs = rows
+        .iter()
+        .map(|&(key, value)| {
+            let id = uuid::Uuid::from_u128(key.into());
+            format!(r#"{{"id":"{id}","value":{value}}}"#)
+        })
+        .collect();
+    store.0.lock().unwrap().insert(D1, docs);
+    Manifest::build(&store, D1).unwrap().unwrap()
+}
+
+// Independent multiset comparison on the original values. Small key and value
+// ranges exercise both repeated ids and repeated copies of the same document.
+fn expected_diff(old: &[(u8, u8)], new: &[(u8, u8)]) -> Diff {
+    let group = |rows: &[(u8, u8)]| {
+        let mut map = BTreeMap::<u8, Vec<u8>>::new();
+        for &(key, value) in rows {
+            map.entry(key).or_default().push(value);
+        }
+        for values in map.values_mut() {
+            values.sort_unstable();
+        }
+        map
+    };
+    let mut diff = Diff::default();
+    let mut current = group(new);
+    for (key, values) in group(old) {
+        let id = uuid::Uuid::from_u128(key.into()).to_string();
+        match current.remove(&key) {
+            None => diff.removed.push(id),
+            Some(found) if found != values => diff.changed.push(id),
+            Some(_) => {}
+        }
+    }
+    diff.added = current.len();
+    diff
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        failure_persistence: None,
+        rng_seed: proptest::test_runner::RngSeed::Fixed(20261216),
+        ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn manifest_diff_counts_distinct_ids_and_compares_all_copies(
+        old in prop::collection::vec((0u8..12, 0u8..4), 0..36),
+        new in prop::collection::vec((0u8..12, 0u8..4), 0..36),
+    ) {
+        let sealed = manifest(&old);
+        prop_assert_eq!(sealed.diff(&manifest(&new)), expected_diff(&old, &new));
+        let mut reinserted = old;
+        reinserted.reverse();
+        prop_assert_eq!(sealed.diff(&manifest(&reinserted)), Diff::default());
+    }
+}
+
+#[test]
+fn manifest_keeps_the_original_byte_format_and_rejects_malformed_files() {
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = partitions::manifest_path(dir.path(), D1);
+    let mut expected = Vec::new();
+    for n in [1u128, 1, 2] {
+        let id = uuid::Uuid::from_u128(n);
+        let raw = format!(r#"{{"id":"{id}","value":3}}"#);
+        expected.extend_from_slice(id.as_bytes());
+        expected.extend_from_slice(&Sha256::digest(raw)[..16]);
+    }
+    let m = manifest(&[(2, 3), (1, 3), (1, 3)]);
+    m.save(&path).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), expected);
+    assert_eq!(m.digest(), hex::encode(Sha256::digest(&expected)));
+    assert_eq!(Manifest::load(&path).unwrap(), m);
+
+    manifest(&[]).save(&path).unwrap();
+    assert!(Manifest::load(&path).unwrap().is_empty());
+    std::fs::write(&path, &expected[..expected.len() - 1]).unwrap();
+    assert!(matches!(
+        Manifest::load(&path),
+        Err(secops_integrity::IntegrityError::Invalid(_))
+    ));
+    expected.rotate_right(32);
+    std::fs::write(&path, expected).unwrap();
+    assert!(matches!(
+        Manifest::load(&path),
+        Err(secops_integrity::IntegrityError::Invalid(_))
+    ));
 }
 
 impl Fx {
@@ -460,6 +555,34 @@ fn a_retention_drop_is_accepted_and_any_other_drop_is_not() {
         msg,
         "the event partition 2026-12-09 (sealed at partitions seq 2, 3 events) is gone, and retention did not drop it"
     );
+}
+
+#[test]
+fn resealing_distinguishes_a_duplicate_from_a_reinserted_document() {
+    let fx = Fx::new();
+    fx.store
+        .0
+        .lock()
+        .unwrap()
+        .get_mut(&D2)
+        .unwrap()
+        .push(event(11));
+    assert!(fx.sweep(NOW).resealed.is_empty());
+    assert_eq!(first_break(&fx.verify()).0, IssueKind::Altered);
+
+    // Remove the original of the two identical copies, then add two copies
+    // of a new id. Only one distinct id has been added.
+    {
+        let mut days = fx.store.0.lock().unwrap();
+        let docs = days.get_mut(&D2).unwrap();
+        docs.remove(1);
+        docs.extend([event(13), event(13)]);
+    }
+    assert_eq!(fx.sweep(NOW).resealed, vec![D2]);
+    let latest = partitions::latest_by_day(&fx.conn).unwrap();
+    assert_eq!(latest[&D2].events, 5);
+    assert_eq!(latest[&D2].data["added"], 1);
+    assert!(fx.verify().issues.is_empty());
 }
 
 #[test]

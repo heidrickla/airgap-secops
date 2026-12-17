@@ -489,7 +489,11 @@ fn winlog_xml(name: &str) -> String {
 
 /// An event log record as the Windows agent sends it: raw, kind edr.winlog.
 fn raw_winlog(xml: &str) -> Value {
-    serde_json::to_value(secops_winlog::parse_xml(xml).unwrap().to_raw_event()).unwrap()
+    let mut record = secops_winlog::parse_xml(xml).unwrap();
+    // Replay each archived record inside the live API's default search window.
+    // Using the XML date lets the fixtures age out of search and then retention.
+    record.time = Some(time::OffsetDateTime::now_utc() - time::Duration::minutes(1));
+    serde_json::to_value(record.to_raw_event()).unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

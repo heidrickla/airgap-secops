@@ -16,6 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use time::macros::format_description;
 use time::{Date, Duration, OffsetDateTime};
@@ -99,12 +100,8 @@ impl Manifest {
         self.entries.is_empty()
     }
 
-    fn bytes(&self) -> Vec<u8> {
-        self.entries.concat()
-    }
-
     pub fn digest(&self) -> String {
-        hex::encode(Sha256::digest(self.bytes()))
+        hex::encode(Sha256::digest(self.entries.as_flattened()))
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -112,46 +109,66 @@ impl Manifest {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, self.bytes())?;
+        std::fs::write(&tmp, self.entries.as_flattened())?;
         std::fs::rename(tmp, path)?;
         Ok(())
     }
 
     pub fn load(path: &Path) -> Result<Manifest> {
-        let bytes = std::fs::read(path)?;
-        if bytes.len() % 32 != 0 {
+        let mut file = std::fs::File::open(path)?;
+        let len = file.metadata()?.len();
+        if !len.is_multiple_of(32) {
             return Err(IntegrityError::Invalid(format!(
                 "{} is not a whole number of 32-byte entries",
                 path.display()
             )));
         }
-        Ok(Manifest {
-            entries: bytes.as_chunks::<32>().0.to_vec(),
-        })
+        let n = usize::try_from(len / 32)
+            .map_err(|_| IntegrityError::Invalid(format!("{} is too large", path.display())))?;
+        let mut entries = Vec::new();
+        entries.try_reserve_exact(n).map_err(|e| {
+            IntegrityError::Invalid(format!(
+                "cannot allocate manifest for {}: {e}",
+                path.display()
+            ))
+        })?;
+        entries.resize(n, [0; 32]);
+        file.read_exact(entries.as_flattened_mut())?;
+        if file.read(&mut [0])? != 0 {
+            return Err(IntegrityError::Invalid(format!(
+                "{} grew while being read",
+                path.display()
+            )));
+        }
+        if !entries.is_sorted() {
+            return Err(IntegrityError::Invalid(format!(
+                "{} has entries out of order",
+                path.display()
+            )));
+        }
+        Ok(Manifest { entries })
     }
 
     /// The changes from `self` (sealed) to `now`.
     pub fn diff(&self, now: &Manifest) -> Diff {
-        let index = |m: &Manifest| {
-            let mut out: BTreeMap<[u8; 16], Vec<[u8; 16]>> = BTreeMap::new();
-            for e in &m.entries {
-                out.entry(e[..16].try_into().expect("16 bytes"))
-                    .or_default()
-                    .push(e[16..].try_into().expect("16 bytes"));
-            }
-            out
-        };
-        let (old, new) = (index(self), index(now));
-        let name = |id: &[u8; 16]| uuid::Uuid::from_bytes(*id).to_string();
+        // Both lists are sorted by id, then hash. Comparing whole runs preserves
+        // duplicate hashes and counts, with no second index of either day.
+        let same_id = |a: &Entry, b: &Entry| a[..16] == b[..16];
+        let mut new = now.entries.chunk_by(same_id).peekable();
         let mut d = Diff::default();
-        for (id, hashes) in &old {
-            match new.get(id) {
-                None => d.removed.push(name(id)),
-                Some(h) if h != hashes => d.changed.push(name(id)),
+        for old in self.entries.chunk_by(same_id) {
+            let id = &old[0][..16];
+            while new.next_if(|run| &run[0][..16] < id).is_some() {
+                d.added += 1;
+            }
+            let name = || uuid::Uuid::from_slice(id).expect("16 bytes").to_string();
+            match new.next_if(|run| &run[0][..16] == id) {
+                None => d.removed.push(name()),
+                Some(run) if run != old => d.changed.push(name()),
                 Some(_) => {}
             }
         }
-        d.added = new.keys().filter(|id| !old.contains_key(*id)).count();
+        d.added += new.count();
         d
     }
 }
