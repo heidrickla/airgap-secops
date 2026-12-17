@@ -49,6 +49,9 @@ pub enum QueryError {
     Syntax { at: usize, message: String },
     #[error("unknown command or function: {0}")]
     Unknown(String),
+    /// A command needs more working memory than one query may retain.
+    #[error("query working set too large, narrow the time range or use fewer groups")]
+    Capacity,
     #[error("storage: {0}")]
     Storage(String),
 }

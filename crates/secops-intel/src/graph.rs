@@ -270,6 +270,17 @@ pub struct MemAdj {
 
 impl MemAdj {
     pub fn load(conn: &Connection) -> rusqlite::Result<MemAdj> {
+        Self::load_edges(conn, |_| true)
+    }
+
+    /// Every hop of linked() walks towards a STIX object. Omit the reverse
+    /// links to raw values here. Otherwise every value mentioned by a large
+    /// report copies the entire list of its siblings, only to discard it.
+    pub(crate) fn for_links(conn: &Connection) -> rusqlite::Result<MemAdj> {
+        Self::load_edges(conn, is_stix_id)
+    }
+
+    fn load_edges(conn: &Connection, keep: impl Fn(&str) -> bool) -> rusqlite::Result<MemAdj> {
         let mut m = MemAdj::default();
         let mut stmt = conn.prepare("SELECT from_ref, relation, to_ref FROM intel_relations")?;
         let rows = stmt.query_map([], |r| {
@@ -281,11 +292,15 @@ impl MemAdj {
         })?;
         for row in rows {
             let (f, rel, t) = row?;
-            m.adj
-                .entry(f.clone())
-                .or_default()
-                .push((rel.clone(), t.clone(), true));
-            m.adj.entry(t).or_default().push((rel, f, false));
+            if keep(&t) {
+                m.adj
+                    .entry(f.clone())
+                    .or_default()
+                    .push((rel.clone(), t.clone(), true));
+            }
+            if keep(&f) {
+                m.adj.entry(t).or_default().push((rel, f, false));
+            }
         }
         let mut stmt = conn.prepare(
             "SELECT stix_id, type, name, external_id FROM intel_objects WHERE revoked = 0",
@@ -1098,6 +1113,30 @@ pub(crate) mod tests {
     pub(crate) const MINI_ATTACK: &str = include_str!("../tests/data/mini-attack.json");
 
     #[test]
+    fn shared_report_does_not_copy_all_its_values_per_lookup() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE intel_relations (from_ref, relation, to_ref);
+             CREATE TABLE intel_objects (stix_id, type, name, external_id, revoked);
+             INSERT INTO intel_objects VALUES ('report--shared','report','common',NULL,0),
+                                                ('intrusion-set--test','intrusion-set','actor',NULL,0);
+             INSERT INTO intel_relations VALUES ('intrusion-set--test','uses','report--shared');
+             WITH RECURSIVE numbers(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM numbers WHERE i < 1000)
+             INSERT INTO intel_relations SELECT 'report--shared', 'mentions', 'domain:sample-' || i FROM numbers;"
+        ).unwrap();
+        let full = MemAdj::load(&conn).unwrap();
+        let links = MemAdj::for_links(&conn).unwrap();
+        assert_eq!(full.adj("report--shared").len(), 1001);
+        assert_eq!(links.adj("report--shared").len(), 1);
+        for i in [1, 10, 999, 1000] {
+            let key = format!("domain:sample-{i}");
+            let expected = super::linked(&full, &key);
+            assert_eq!(expected.len(), 2);
+            assert_eq!(super::linked(&links, &key), expected);
+        }
+    }
+
+    #[test]
     fn attack_bundle_builds_profiles_matrix_and_links() {
         let s = IocStore::in_memory().unwrap();
         let r = import_stix(&s, MINI_ATTACK, "mitre-attack", t0()).unwrap();
@@ -1166,6 +1205,8 @@ pub(crate) mod tests {
             super::linked(&mem, "ip:203.0.113.50"),
             "memory and SQL agree"
         );
+        let projection = MemAdj::for_links(&s.conn()).unwrap();
+        assert_eq!(linked, super::linked(&projection, "ip:203.0.113.50"));
     }
 
     #[test]

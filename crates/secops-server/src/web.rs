@@ -121,6 +121,7 @@ impl From<secops_core::QueryError> for ApiError {
                 ..ApiError::bad(message)
             },
             E::Unknown(what) => ApiError::bad(format!("unknown command or function: {what}")),
+            E::Capacity => ApiError::bad(e.to_string()),
             E::Storage(m) => anyhow::anyhow!("query storage: {m}").into(),
         }
     }
@@ -424,5 +425,12 @@ mod tests {
         });
         assert_eq!(e.status, StatusCode::BAD_REQUEST);
         assert_eq!(e.at, Some(7));
+    }
+
+    #[test]
+    fn an_oversized_query_returns_actionable_feedback() {
+        let e = ApiError::from(secops_core::QueryError::Capacity);
+        assert_eq!(e.status, StatusCode::BAD_REQUEST);
+        assert!(e.message.contains("narrow the time range"));
     }
 }

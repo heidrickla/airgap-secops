@@ -68,6 +68,35 @@ fn engine(retention: u32) -> (tempfile::TempDir, QueryEngineImpl, Vec<Event>) {
 }
 
 #[test]
+fn panels_match_independent_queries_without_sharing_row_edits() {
+    let (_dir, engine, _) = engine(30);
+    let qe = engine.with_max_scan(3500);
+    let search = "host=web* OR host=db1 OR host=fw1";
+    let requests = [
+        ("| stats count as n, sum(bytes) as bytes", 1),
+        ("| eval host = 1 | stats count by host", 10),
+        ("| timechart span=1h sum(bytes) as bytes", 15),
+        ("| stats count by host | sort -count | head 2", 10),
+    ];
+    let results = qe.panels(search, three_days(), requests).unwrap();
+    for (result, (pipe, limit)) in results.into_iter().zip(requests) {
+        let single = qe
+            .run(&format!("{search} {pipe}"), three_days(), limit)
+            .unwrap();
+        assert_eq!(result, single, "{pipe}");
+        assert_eq!(result.matched, 3500);
+        assert!(result.truncated);
+    }
+    for invalid in ["host=db1 | stats count", "latest=-1h | stats count", ""] {
+        assert!(qe.panels(search, three_days(), [(invalid, 1)]).is_err());
+    }
+    assert!(
+        qe.panels(search, three_days(), [("| stats count", 1); 5])
+            .is_err()
+    );
+}
+
+#[test]
 fn plain_search_returns_newest_rows_and_the_full_match_count() {
     let (_dir, qe, events) = engine(30);
     let r = qe.run("failed user=root", three_days(), 20).unwrap();

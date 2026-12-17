@@ -175,6 +175,14 @@ fn count(result: &Value) -> u64 {
 async fn the_server_end_to_end() {
     let mut s = Server::start().await;
 
+    // A second server must not mark this server's active runs interrupted.
+    let duplicate = App::start(s.app.cfg.clone()).await.err().unwrap();
+    assert!(
+        duplicate
+            .to_string()
+            .contains("locking the SecOps data directory")
+    );
+
     // Signed out, the API refuses and the UI is still served.
     let r = s.call(Method::GET, "/api/me", None).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);

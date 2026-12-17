@@ -8,7 +8,8 @@ role = "sensor"
 state_dir = "/var/lib/airgap-update"
 
 [server]
-url = "https://10.0.10.61"
+# Set the address here and in secops.health_url below.
+url = "https://secops.example.com"
 # The homelab CA that signs the server's certificate.
 ca_file = "/etc/airgap-update/ca.pem"
 # The appliance token: the same value as updates.appliance_token_file on the server.
@@ -53,7 +54,9 @@ health_minutes = 10
 
 [secops]
 config = "/etc/airgap-secops/config.toml"
-health_url = "https://127.0.0.1/api/updates/health"
+# Use a locally reachable name on the server certificate. The updater checks
+# that name against the configured CA before it accepts an installed build.
+health_url = "https://secops.example.com/api/updates/health"
 requests_dir = "/srv/airgap-secops/updates/requests"
 status_dir = "/srv/airgap-secops/updates/status"
 bundles_dir = "/srv/airgap-secops/updates/bundles"

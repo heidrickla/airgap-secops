@@ -29,7 +29,7 @@ pub use connector::{
 pub use context::{EmailRequest, Enrichment, IncidentChange, RunContext, TimelineKind};
 pub use graph::{Graph, GraphEdge, GraphNode, from_graph, to_graph};
 pub use model::{Playbook, Step, StepKind, Trigger, parse_range};
-pub use runner::{Run, RunStatus, Runner, StepRecord, get_run, list_runs};
+pub use runner::{Run, RunStatus, Runner, StepRecord, get_run, list_runs, mark_interrupted};
 pub use script::{ScriptLimits, eval_condition, run_script};
 pub use shipped::shipped;
 pub use store::{

@@ -15,6 +15,41 @@ fn db() -> Connection {
     c
 }
 
+#[test]
+fn restart_only_settles_abandoned_runs_and_preserves_their_history() {
+    let c = db();
+    for (id, status, waiting) in [
+        ("stale", "running", None),
+        ("approval", "waiting_approval", Some("gate")),
+        ("completed", "done", None),
+        ("failed", "failed", None),
+    ] {
+        c.execute(
+            "INSERT INTO pb_runs (id, playbook_id, playbook_name, definition, status, dry_run,
+              started_by, started, vars, waiting_step) VALUES (?1,'test','test','{}',?2,0,'auto',1,'{}',?3)",
+            rusqlite::params![id, status, waiting],
+        ).unwrap();
+    }
+    let now = OffsetDateTime::now_utc();
+    assert_eq!(mark_interrupted(&c, now).unwrap(), 1);
+    assert_eq!(mark_interrupted(&c, now).unwrap(), 0);
+    let (finished, reason): (i64, String) = c.query_row(
+        "SELECT finished, error FROM pb_runs WHERE id='stale' AND status='failed' AND started=1 AND vars='{}'",
+        [], |r| Ok((r.get(0)?, r.get(1)?))
+    ).unwrap();
+    assert_eq!(finished, now.unix_timestamp_nanos() as i64);
+    assert!(reason.starts_with("Interrupted"));
+    let kept: u32 = c
+        .query_row(
+            "SELECT count(*) FROM pb_runs WHERE error IS NULL AND finished IS NULL AND
+           ((status='waiting_approval' AND waiting_step='gate') OR status IN ('failed','done'))",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 3);
+}
+
 // --- fakes -----------------------------------------------------------------
 
 struct FakeEngine {

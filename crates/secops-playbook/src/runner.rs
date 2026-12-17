@@ -116,6 +116,20 @@ pub(crate) fn init(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Settle executions abandoned by a previous server. Call only while holding
+/// the data directory lock, before starting any workers. A run paused for
+/// approval survives restarts. Never replay a step with an unknown outcome.
+pub fn mark_interrupted(conn: &Connection, now: OffsetDateTime) -> Result<usize> {
+    Ok(conn.execute(
+        "UPDATE pb_runs SET status = 'failed', finished = ?1, error = ?2
+         WHERE status = 'running' AND finished IS NULL AND waiting_step IS NULL",
+        params![
+            ts(now),
+            "Interrupted by a server stop. Review recorded steps before retrying."
+        ],
+    )?)
+}
+
 fn ts(t: OffsetDateTime) -> i64 {
     t.unix_timestamp_nanos() as i64
 }

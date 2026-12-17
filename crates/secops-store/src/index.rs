@@ -1,20 +1,20 @@
 //! The tantivy side: the schema every day partition uses, turning events into
-//! documents, lowering a [`Filter`] to an index query, and a collector that
-//! returns matches with their times so results can be ordered newest first.
+//! documents, lowering a [`Filter`] to an index query, and reading live
+//! matches in bounded pages or directly in segment order.
 
+use crate::StoreError;
 use crate::filter::{Filter, pattern_tokens};
 use secops_core::Event;
-use tantivy::collector::{Collector, SegmentCollector};
-use tantivy::columnar::Column;
 use tantivy::query::{
-    AllQuery, BooleanQuery, EmptyQuery, Occur, PhraseQuery, Query, RegexQuery, TermQuery,
+    AllQuery, BooleanQuery, EmptyQuery, EnableScoring, Occur, PhraseQuery, Query, RegexQuery,
+    TermQuery, Weight,
 };
 use tantivy::schema::{
     FAST, Field, INDEXED, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing, TextOptions,
 };
 use tantivy::tokenizer::{LowerCaser, SimpleTokenizer, TextAnalyzer};
 use tantivy::{
-    DocAddress, DocId, Index, Score, SegmentOrdinal, SegmentReader, TantivyDocument, Term,
+    DocAddress, DocSet, Index, Searcher, SegmentOrdinal, TERMINATED, TantivyDocument, Term,
 };
 
 /// Separates a field name from its value in the `kv` terms. A control
@@ -343,49 +343,244 @@ impl Lowered {
     }
 }
 
-/// Collects every match with its time, for ordering without scoring.
-pub(crate) struct TimeCollector;
-
-pub(crate) struct TimeSegmentCollector {
-    segment: SegmentOrdinal,
-    times: Column<i64>,
-    out: Vec<(i64, DocAddress)>,
+/// One searcher pins segment ordinals and deletions across every page.
+pub(crate) struct Candidates<'a> {
+    searcher: &'a Searcher,
+    weight: Box<dyn Weight>,
 }
 
-impl Collector for TimeCollector {
-    type Fruit = Vec<(i64, DocAddress)>;
-    type Child = TimeSegmentCollector;
+type Hit = (i64, DocAddress);
 
-    fn for_segment(
-        &self,
-        segment: SegmentOrdinal,
-        reader: &SegmentReader,
-    ) -> tantivy::Result<TimeSegmentCollector> {
-        Ok(TimeSegmentCollector {
-            segment,
-            times: reader.fast_fields().i64("time")?,
-            out: Vec::new(),
+// A full aggregate scan normally fits in one page. All segments share a
+// selection buffer that is trimmed at twice the page size (at least 128 hits).
+const MAX_PAGE: u64 = if cfg!(test) { 3 } else { 2_000_000 };
+const MIN_BUFFER: usize = 128;
+
+impl<'a> Candidates<'a> {
+    pub fn new(searcher: &'a Searcher, query: &dyn Query) -> tantivy::Result<Self> {
+        Ok(Self {
+            searcher,
+            weight: query.weight(EnableScoring::disabled_from_searcher(searcher))?,
         })
     }
 
-    fn requires_scoring(&self) -> bool {
-        false
+    /// Counts and id lookups need no ordering or candidate buffer.
+    pub fn unordered(
+        &self,
+        mut visit: impl FnMut(DocAddress) -> Result<bool, StoreError>,
+    ) -> Result<(), StoreError> {
+        for (ord, segment) in self.searcher.segment_readers().iter().enumerate() {
+            let mut scorer = self.weight.scorer(segment, 1.0)?;
+            while scorer.doc() != TERMINATED {
+                let doc = scorer.doc();
+                if !segment.is_deleted(doc) && !visit(DocAddress::new(ord as SegmentOrdinal, doc))?
+                {
+                    return Ok(());
+                }
+                scorer.advance();
+            }
+        }
+        Ok(())
     }
 
-    fn merge_fruits(&self, fruits: Vec<Vec<(i64, DocAddress)>>) -> tantivy::Result<Self::Fruit> {
-        Ok(fruits.concat())
+    /// Visits candidates newest first. Returns false when the visitor stops.
+    pub fn newest_first(
+        &self,
+        page_hint: u64,
+        mut visit: impl FnMut(DocAddress) -> Result<bool, StoreError>,
+    ) -> Result<bool, StoreError> {
+        let size = page_hint.clamp(1, MAX_PAGE) as usize;
+        let mut page = Vec::new();
+        let mut before = None;
+        loop {
+            let more = self.fill_page(&mut page, size, before)?;
+            for &(_, addr) in &page {
+                if !visit(addr)? {
+                    return Ok(false);
+                }
+            }
+            if !more {
+                return Ok(true);
+            }
+            // The cursor belongs to the last candidate, even if it failed
+            // an in-memory filter. Equal times use the full document address.
+            before = page.last().copied();
+        }
+    }
+
+    /// Keep the newest `size` candidates strictly below the cursor. A single
+    /// buffer is reused across segments and pages. Return whether any older
+    /// candidates were left out, so a full last page needs no extra pass.
+    fn fill_page(
+        &self,
+        page: &mut Vec<Hit>,
+        size: usize,
+        before: Option<Hit>,
+    ) -> tantivy::Result<bool> {
+        page.clear();
+        let mut floor = None;
+        // Amortize selection even for a search that needs only one event.
+        let trim_at = (2 * size).max(MIN_BUFFER);
+        let keep_newest = |hits: &mut Vec<Hit>| {
+            hits.select_nth_unstable_by(size - 1, |a, b| b.cmp(a));
+            hits.truncate(size);
+        };
+        // Higher segment ordinals win ties. Skip a segment when even its
+        // extreme timestamps put it outside this page's remaining window.
+        for (ord, segment) in self.searcher.segment_readers().iter().enumerate().rev() {
+            let ord = ord as SegmentOrdinal;
+            let times = segment.fast_fields().i64("time")?;
+            if before.is_some_and(|cursor| (times.min_value(), DocAddress::new(ord, 0)) >= cursor)
+                || floor.is_some_and(|oldest| {
+                    (times.max_value(), DocAddress::new(ord, u32::MAX)) <= oldest
+                })
+            {
+                continue;
+            }
+            self.weight.for_each_no_score(segment, &mut |docs| {
+                for &doc in docs {
+                    if segment.is_deleted(doc) {
+                        continue;
+                    }
+                    let hit = (
+                        times.first(doc).unwrap_or(i64::MIN),
+                        DocAddress::new(ord, doc),
+                    );
+                    if before.is_some_and(|cursor| hit >= cursor)
+                        || floor.is_some_and(|oldest| hit <= oldest)
+                    {
+                        continue;
+                    }
+                    page.push(hit);
+                    if page.len() == trim_at {
+                        keep_newest(page);
+                        floor = page.last().copied();
+                    }
+                }
+            })?;
+        }
+        let more = floor.is_some() || page.len() > size;
+        if page.len() > size {
+            keep_newest(page);
+        }
+        page.sort_unstable_by(|a, b| b.cmp(a));
+        Ok(more)
     }
 }
 
-impl SegmentCollector for TimeSegmentCollector {
-    type Fruit = Vec<(i64, DocAddress)>;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CmpOp, Store};
+    use secops_core::TimeRange;
+    use time::Duration;
+    use time::macros::datetime;
 
-    fn collect(&mut self, doc: DocId, _score: Score) {
-        let t = self.times.first(doc).unwrap_or(i64::MIN);
-        self.out.push((t, DocAddress::new(self.segment, doc)));
-    }
+    #[test]
+    fn pages_match_a_full_sort_across_ties_deletions_and_rejected_candidates() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path(), 30).unwrap();
+        let start = datetime!(2026-12-01 00:00 UTC);
+        let range = TimeRange {
+            from: start,
+            to: start + Duration::days(1),
+        };
+        let mut events = Vec::new();
+        for n in 0..540 {
+            let host = if n % 11 == 0 { "gone" } else { "live" };
+            let mut event = Event::new("test", host, &format!("row {n}"));
+            let rank = (n * 7) % 4;
+            event.time = start + Duration::seconds(rank);
+            event.fields.insert("rank".into(), rank.to_string());
+            events.push(event);
+        }
+        for chunk in events.chunks(180) {
+            store.append(chunk).unwrap();
+            store.commit().unwrap();
+        }
+        let part = store.partition(start.date(), false).unwrap().unwrap();
+        {
+            let mut guard = crate::lock(&part.writer);
+            let writer = guard.as_mut().unwrap();
+            writer.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
+            writer.delete_term(Term::from_field_text(
+                store.fields.kv,
+                &kv_term("host", "gone"),
+            ));
+            writer.commit().unwrap();
+        }
+        part.reader.reload().unwrap();
+        let searcher = part.reader.searcher();
+        assert!(searcher.segment_readers().len() > 1);
+        assert!(
+            searcher
+                .segment_readers()
+                .iter()
+                .any(|s| s.alive_bitset().is_some())
+        );
+        assert!(store.get(events[0].id).unwrap().is_none());
+        assert_eq!(store.get(events[1].id).unwrap().as_ref(), Some(&events[1]));
 
-    fn harvest(self) -> Self::Fruit {
-        self.out
+        // Reproduce the old full sort from stored timestamps and addresses,
+        // independently of query matching, page selection and cursor updates.
+        let mut all = Vec::new();
+        for (ord, reader) in searcher.segment_readers().iter().enumerate() {
+            for doc in 0..reader.max_doc() {
+                let addr = DocAddress::new(ord as SegmentOrdinal, doc);
+                let event = store.load(&searcher, addr).unwrap();
+                if event.host == "live" {
+                    all.push(((micros(event.time), addr), event));
+                }
+            }
+        }
+        all.sort_unstable_by_key(|(key, _)| std::cmp::Reverse(*key));
+        assert_eq!(all.len(), 490);
+        let size = MAX_PAGE as usize;
+        assert_eq!(all[0].1.time, all[size].1.time);
+
+        // The entire day is larger than the selection buffer. Visiting every
+        // page must reuse that allocation, even with a partial final page.
+        let candidates = Candidates::new(&searcher, &AllQuery).unwrap();
+        let mut page = Vec::with_capacity(MIN_BUFFER);
+        let capacity = page.capacity();
+        let mut cursor = None;
+        for (i, chunk) in all.chunks(size).enumerate() {
+            let more = candidates.fill_page(&mut page, size, cursor).unwrap();
+            assert_eq!(page.capacity(), capacity);
+            assert!(page.iter().copied().eq(chunk.iter().map(|(key, _)| *key)));
+            assert_eq!(more, (i + 1) * size < all.len());
+            cursor = page.last().copied();
+        }
+        for filter in [
+            Filter::All,
+            Filter::eq("rank", "2"),
+            Filter::cmp("rank", CmpOp::Lt, "2"),
+            Filter::cmp("rank", CmpOp::Lt, "0"),
+        ] {
+            let expected: Vec<_> = all
+                .iter()
+                .filter(|(_, e)| filter.matches(e))
+                .map(|(_, e)| e.id)
+                .collect();
+            let mut scanned = Vec::new();
+            let count = store
+                .scan(&filter, range, &mut |e| {
+                    scanned.push(e.id);
+                    true
+                })
+                .unwrap();
+            assert_eq!(scanned, expected, "{filter:?}");
+            assert_eq!(count, expected.len() as u64);
+            assert_eq!(store.count(&filter, range).unwrap(), count);
+            for limit in [0, 1, 2, 3, 4, 6, 7, 31, 32, usize::MAX] {
+                let found = store.search(&filter, range, limit).unwrap();
+                let ids: Vec<_> = found.iter().map(|e| e.id).collect();
+                assert_eq!(
+                    ids,
+                    expected[..expected.len().min(limit)],
+                    "{filter:?}, limit {limit}"
+                );
+            }
+        }
     }
 }

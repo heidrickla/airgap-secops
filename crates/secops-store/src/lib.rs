@@ -14,7 +14,7 @@ mod index;
 
 pub use filter::{CmpOp, Filter, glob_match, tokenize};
 
-use index::{Fields, TimeCollector, micros};
+use index::{Candidates, Fields, micros};
 use secops_core::{Event, TimeRange};
 use serde::{Serialize, Serializer};
 use std::collections::BTreeMap;
@@ -22,7 +22,7 @@ use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tantivy::collector::{Count, TopDocs};
+use tantivy::collector::Count;
 use tantivy::query::{Query, RangeQuery};
 use tantivy::schema::Value;
 use tantivy::{
@@ -168,40 +168,10 @@ impl Store {
         limit: usize,
     ) -> Result<Vec<Event>, StoreError> {
         let mut out = Vec::new();
-        if limit == 0 {
-            return Ok(out);
-        }
-        let lowered = self.fields.lower(filter);
-        for day in self.days_in(range)?.into_iter().rev() {
-            let Some(part) = self.partition(day, false)? else {
-                continue;
-            };
-            let searcher = part.reader.searcher();
-            let query = lowered.within(self.time_query(range));
-            if lowered.exact {
-                // The collector sizes its buffer by the limit, so never ask for
-                // more than the partition holds.
-                let want = (limit - out.len()).min(searcher.num_docs() as usize).max(1);
-                let top = TopDocs::with_limit(want)
-                    .order_by_fast_field::<i64>("time", tantivy::Order::Desc);
-                for (_, addr) in searcher.search(&query, &top)? {
-                    out.push(self.load(&searcher, addr)?);
-                }
-            } else {
-                for addr in newest_first(&searcher, &*query)? {
-                    let e = self.load(&searcher, addr)?;
-                    if filter.matches(&e) {
-                        out.push(e);
-                        if out.len() >= limit {
-                            break;
-                        }
-                    }
-                }
-            }
-            if out.len() >= limit {
-                break;
-            }
-        }
+        self.scan_limit(filter, range, limit as u64, &mut |e| {
+            out.push(e);
+            true
+        })?;
         Ok(out)
     }
 
@@ -213,22 +183,46 @@ impl Store {
         range: TimeRange,
         visit: &mut dyn FnMut(Event) -> bool,
     ) -> Result<u64, StoreError> {
+        self.scan_limit(filter, range, u64::MAX, visit)
+    }
+
+    /// Visits at most `limit` matching events in scan order. The count
+    /// includes the last event if the visitor stops by returning false.
+    pub fn scan_limit(
+        &self,
+        filter: &Filter,
+        range: TimeRange,
+        limit: u64,
+        visit: &mut dyn FnMut(Event) -> bool,
+    ) -> Result<u64, StoreError> {
+        if limit == 0 {
+            return Ok(0);
+        }
         let lowered = self.fields.lower(filter);
+        let query = lowered.within(self.time_query(range));
         let mut visited = 0;
         for day in self.days_in(range)?.into_iter().rev() {
             let Some(part) = self.partition(day, false)? else {
                 continue;
             };
             let searcher = part.reader.searcher();
-            let query = lowered.within(self.time_query(range));
-            for addr in newest_first(&searcher, &*query)? {
+            let candidates = Candidates::new(&searcher, &*query)?;
+            // A post-filter can reject a whole page before the first match.
+            let want = if lowered.exact {
+                limit - visited
+            } else {
+                u64::MAX
+            };
+            let complete = candidates.newest_first(want, |addr| {
                 let e = self.load(&searcher, addr)?;
-                if lowered.exact || filter.matches(&e) {
-                    visited += 1;
-                    if !visit(e) {
-                        return Ok(visited);
-                    }
+                if !lowered.exact && !filter.matches(&e) {
+                    return Ok(true);
                 }
+                visited += 1;
+                Ok(visit(e) && visited < limit)
+            })?;
+            if !complete {
+                break;
             }
         }
         Ok(visited)
@@ -238,14 +232,19 @@ impl Store {
     /// lowers exactly; otherwise candidates are checked one by one.
     pub fn count(&self, filter: &Filter, range: TimeRange) -> Result<u64, StoreError> {
         let lowered = self.fields.lower(filter);
-        if !lowered.exact {
-            return self.scan(filter, range, &mut |_| true);
-        }
+        let query = lowered.within(self.time_query(range));
         let mut total = 0;
         for day in self.days_in(range)? {
             if let Some(part) = self.partition(day, false)? {
-                let query = lowered.within(self.time_query(range));
-                total += part.reader.searcher().search(&*query, &Count)? as u64;
+                let searcher = part.reader.searcher();
+                if lowered.exact {
+                    total += searcher.search(&*query, &Count)? as u64;
+                } else {
+                    Candidates::new(&searcher, &*query)?.unordered(|addr| {
+                        total += u64::from(filter.matches(&self.load(&searcher, addr)?));
+                        Ok(true)
+                    })?;
+                }
             }
         }
         Ok(total)
@@ -272,8 +271,13 @@ impl Store {
                 continue;
             };
             let searcher = part.reader.searcher();
-            if let Some((_, addr)) = searcher.search(&query, &TimeCollector)?.first() {
-                return Ok(Some(self.load(&searcher, *addr)?));
+            let mut found = None;
+            Candidates::new(&searcher, &query)?.unordered(|addr| {
+                found = Some(self.load(&searcher, addr)?);
+                Ok(false)
+            })?;
+            if found.is_some() {
+                return Ok(found);
             }
         }
         Ok(None)
@@ -359,6 +363,19 @@ impl Store {
         day: Date,
         visit: &mut dyn FnMut(&str),
     ) -> Result<bool, StoreError> {
+        self.try_day_documents(day, &mut |json| {
+            visit(json);
+            Ok(())
+        })
+    }
+
+    /// Like day_documents, but an interrupted read returns the visitor's error.
+    /// Only exhausting a complete snapshot can return Ok(true).
+    pub fn try_day_documents(
+        &self,
+        day: Date,
+        visit: &mut dyn FnMut(&str) -> Result<(), StoreError>,
+    ) -> Result<bool, StoreError> {
         let Some(part) = self.partition(day, false)? else {
             return Ok(false);
         };
@@ -372,7 +389,7 @@ impl Store {
                     doc.get_first(self.fields.json())
                         .and_then(|v| v.as_str())
                         .unwrap_or(""),
-                );
+                )?;
             }
         }
         Ok(true)
@@ -441,11 +458,4 @@ impl Store {
             .unwrap_or("{}");
         Ok(serde_json::from_str(json)?)
     }
-}
-
-/// Every match in one partition, newest first; ties go to the later write.
-fn newest_first(searcher: &Searcher, query: &dyn Query) -> Result<Vec<DocAddress>, StoreError> {
-    let mut hits = searcher.search(query, &TimeCollector)?;
-    hits.sort_unstable_by(|a, b| b.cmp(a));
-    Ok(hits.into_iter().map(|(_, addr)| addr).collect())
 }

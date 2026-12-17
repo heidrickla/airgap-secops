@@ -270,36 +270,59 @@ impl IocStore {
     /// enabled warninglist, each with the sources that reported it. Stale scores are
     /// recomputed first.
     pub fn matchable(&self, now: OffsetDateTime, floor: u8) -> Result<Vec<Matchable>> {
+        let mut matches = Vec::new();
+        self.visit_matchable(now, floor, |m| matches.push(m))?;
+        Ok(matches)
+    }
+
+    /// Merge the two ordered cursors directly into the replacement snapshot.
+    /// Keep scoring evidence in SQLite and buffer just one set of sources.
+    pub(crate) fn visit_matchable(
+        &self,
+        now: OffsetDateTime,
+        floor: u8,
+        mut visit: impl FnMut(Matchable),
+    ) -> Result<()> {
         self.rescore(now, crate::score::Rescore::Stale)?;
-        let rows = self.scored_rows(
-            "(i.expires IS NULL OR i.expires > ?1) AND i.score >= ?2",
-            vec![Sql::Integer(ts(now)), Sql::Integer(i64::from(floor))],
-            "",
-        )?;
-        let mut sources: BTreeMap<i64, Vec<String>> = BTreeMap::new();
-        {
-            let conn = self.conn();
-            let mut stmt = conn.prepare(
-                "SELECT ioc_id, source FROM intel_observations ORDER BY ioc_id, last_seen DESC",
-            )?;
-            let it = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-            for row in it {
-                let (id, s) = row?;
-                sources.entry(id).or_default().push(s);
-            }
-        }
         let warn = self.warnset()?;
-        Ok(rows
-            .into_iter()
-            .filter(|(i, _, _, _)| warn.check(i.ioc_type, &i.value).is_none())
-            .map(|(ioc, score, _, _)| Matchable {
-                sources: sources
-                    .remove(&ioc.id)
-                    .unwrap_or_else(|| vec![ioc.source.clone()]),
+        let n = COLS.split(',').count();
+        let conn = self.conn();
+        let mut indicators = conn.prepare(&format!(
+            "SELECT {COLS}, score FROM intel_iocs
+             WHERE (expires IS NULL OR expires > ?1) AND score >= ?2 ORDER BY id"
+        ))?;
+        let mut observations = conn.prepare(
+            "SELECT ioc_id, source FROM intel_observations ORDER BY ioc_id, last_seen DESC",
+        )?;
+        let mut rows = indicators.query([ts(now), i64::from(floor)])?;
+        let mut sources = observations.query([])?;
+        let mut source = sources.next()?;
+        while let Some(row) = rows.next()? {
+            let ioc = row_to_ioc(row)?;
+            if warn.check(ioc.ioc_type, &ioc.value).is_some() {
+                continue;
+            }
+            let mut names = Vec::new();
+            while let Some(obs) = source {
+                let id: i64 = obs.get(0)?;
+                if id > ioc.id {
+                    break;
+                }
+                if id == ioc.id {
+                    names.push(obs.get(1)?);
+                }
+                source = sources.next()?;
+            }
+            if names.is_empty() {
+                names.push(ioc.source.clone());
+            }
+            visit(Matchable {
                 ioc,
-                score,
-            })
-            .collect())
+                sources: names,
+                score: row.get::<_, i64>(n)?.clamp(0, 99) as u8,
+            });
+        }
+        Ok(())
     }
 
     /// Indicators that cover a value without being it: ranges holding an address, parent

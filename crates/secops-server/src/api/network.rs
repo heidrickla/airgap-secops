@@ -101,21 +101,18 @@ pub async fn summary(
     let out = blocking(move || {
         let now = OffsetDateTime::now_utc();
         let r = range(q.from.as_deref(), q.to.as_deref(), now)?;
-        let totals = app.query.run(
-            &format!("{CONN_SEARCH} | stats count as conns, sum(network.bytes_out) as bytes_out, sum(network.bytes_in) as bytes_in"),
-            r,
-            1,
-        )?;
+        let span = if r.to - r.from > Duration::days(2) { "1d" } else { "1h" };
+        let [totals, talkers, chart, protos] = app.query.panels(CONN_SEARCH, r, [
+            ("| stats count as conns, sum(network.bytes_out) as bytes_out, sum(network.bytes_in) as bytes_in", 1),
+            ("| stats count as conns, sum(network.bytes_out) as bytes_out, sum(network.bytes_in) as bytes_in by src_ip \
+              | eval total = coalesce(bytes_out, 0) + coalesce(bytes_in, 0) | sort -total | head 10", 10),
+            (&format!("| timechart span={span} sum(network.bytes_out) as bytes_out, sum(network.bytes_in) as bytes_in"), 1000),
+            ("| eval protocol = coalesce(network.protocol, network.transport) \
+              | stats count as conns, sum(network.bytes_out) as bo, sum(network.bytes_in) as bi by protocol \
+              | eval bytes = coalesce(bo, 0) + coalesce(bi, 0) | sort -conns | head 10", 10),
+        ])?;
         let t = totals.rows.first();
         let bytes = num(t.and_then(|t| t.get("bytes_out"))) + num(t.and_then(|t| t.get("bytes_in")));
-        let talkers = app.query.run(
-            &format!(
-                "{CONN_SEARCH} | stats count as conns, sum(network.bytes_out) as bytes_out, sum(network.bytes_in) as bytes_in by src_ip \
-                 | eval total = coalesce(bytes_out, 0) + coalesce(bytes_in, 0) | sort -total | head 10"
-            ),
-            r,
-            10,
-        )?;
         let top_talkers: Vec<Value> = talkers
             .rows
             .iter()
@@ -124,26 +121,11 @@ pub async fn summary(
                        "bytes_in": num(row.get("bytes_in")) as u64, "conns": num(row.get("conns")) as u64})
             })
             .collect();
-        let protos = app.query.run(
-            &format!(
-                "{CONN_SEARCH} | eval protocol = coalesce(network.protocol, network.transport) \
-                 | stats count as conns, sum(network.bytes_out) as bo, sum(network.bytes_in) as bi by protocol \
-                 | eval bytes = coalesce(bo, 0) + coalesce(bi, 0) | sort -conns | head 10"
-            ),
-            r,
-            10,
-        )?;
         let protocols: Vec<Value> = protos
             .rows
             .iter()
             .map(|row| json!({"protocol": text(row.get("protocol")), "conns": num(row.get("conns")) as u64, "bytes": num(row.get("bytes")) as u64}))
             .collect();
-        let span = if r.to - r.from > Duration::days(2) { "1d" } else { "1h" };
-        let chart = app.query.run(
-            &format!("{CONN_SEARCH} | timechart span={span} sum(network.bytes_out) as bytes_out, sum(network.bytes_in) as bytes_in"),
-            r,
-            1000,
-        )?;
         let points: Vec<Value> = chart
             .rows
             .iter()

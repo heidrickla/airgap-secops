@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use time::{Date, OffsetDateTime};
@@ -201,7 +202,7 @@ fn trusted_key(s: &Settings, key: Option<&SigningKey>) -> Option<PublicKey> {
 }
 
 /// The event store as the partition sealer reads it.
-struct StorePartitions<'a>(&'a Store);
+struct StorePartitions<'a>(&'a Store, &'a AtomicBool);
 
 fn store_err(e: secops_store::StoreError) -> IntegrityError {
     IntegrityError::Store(e.to_string())
@@ -215,7 +216,17 @@ impl PartitionSource for StorePartitions<'_> {
         self.0.day_count(day).map_err(store_err)
     }
     fn documents(&self, day: Date, visit: &mut dyn FnMut(&str)) -> secops_integrity::Result<bool> {
-        self.0.day_documents(day, visit).map_err(store_err)
+        self.0
+            .try_day_documents(day, &mut |json| {
+                // Dropping a Tokio task does not stop a blocking store read.
+                // Propagate an error so a prefix can never be signed as a day.
+                if self.1.load(Ordering::Relaxed) {
+                    return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
+                }
+                visit(json);
+                Ok(())
+            })
+            .map_err(store_err)
     }
 }
 
@@ -241,6 +252,9 @@ pub struct Integrity {
     /// The sweeper's and the checkpointer's connection; verify and status open their own.
     conn: Mutex<Connection>,
     status: Mutex<Status>,
+    /// Sealing and deep verification share the same files and memory budget.
+    partitions: Mutex<()>,
+    stopping: AtomicBool,
     /// One Graylog delivery at a time, so a checkpoint is not sent twice.
     delivering: tokio::sync::Mutex<()>,
     host: String,
@@ -299,6 +313,8 @@ impl Integrity {
             graylog,
             conn: Mutex::new(conn),
             status: Mutex::new(Status::default()),
+            partitions: Mutex::new(()),
+            stopping: AtomicBool::new(false),
             delivering: tokio::sync::Mutex::new(()),
             host: hostname(),
         })
@@ -326,12 +342,24 @@ impl Integrity {
     /// Chains new rows, records retention drops and seals settled days.
     /// Returns whether partitions changed, so the caller checkpoints them at once.
     pub fn sweep(&self, store: &Store) -> bool {
+        let _guard = self.partitions.lock().unwrap_or_else(|p| p.into_inner());
+        self.sweep_locked(store)
+    }
+
+    pub fn begin_shutdown(&self) {
+        self.stopping.store(true, Ordering::Relaxed);
+    }
+
+    fn sweep_locked(&self, store: &Store) -> bool {
+        if self.stopping.load(Ordering::Relaxed) {
+            return false;
+        }
         let conn = self.conn();
         let t = now();
         let result = sources::sweep(&conn, t.unix_timestamp()).and_then(|_| {
             partitions::sweep(
                 &conn,
-                &StorePartitions(store),
+                &StorePartitions(store, &self.stopping),
                 &self.settings.manifests,
                 t,
                 self.settings.retention_days,
@@ -349,6 +377,10 @@ impl Integrity {
                     tracing::info!(day = %partitions::day_name(*d), "retention drop chained");
                 }
                 !s.dropped.is_empty() || !s.sealed.is_empty() || !s.resealed.is_empty()
+            }
+            Err(_) if self.stopping.load(Ordering::Relaxed) => {
+                tracing::info!("interrupted partition read for shutdown");
+                false
             }
             Err(e) => {
                 tracing::error!(error = %e, "integrity sweep failed");
@@ -484,7 +516,9 @@ impl Integrity {
         let a = app.clone();
         tokio::task::spawn_blocking(move || {
             let me = &a.integrity;
-            me.sweep(&a.store);
+            let _guard = me.partitions.lock().unwrap_or_else(|p| p.into_inner());
+            me.sweep_locked(&a.store);
+            anyhow::ensure!(!me.stopping.load(Ordering::Relaxed), "server shutting down");
             let conn = a.open_db()?;
             let t = now();
             let deep = if deep {
@@ -495,7 +529,10 @@ impl Integrity {
             let signing = me.key.as_ref().map(|k| k.public().clone());
             let report = secops_integrity::verify(&VerifyInput {
                 conn: &conn,
-                partitions: Some((&StorePartitions(&a.store), &me.settings.manifests)),
+                partitions: Some((
+                    &StorePartitions(&a.store, &me.stopping),
+                    &me.settings.manifests,
+                )),
                 trusted_key: me.trusted.as_ref(),
                 signing_key: signing.as_ref(),
                 witnesses: &copies,
@@ -503,6 +540,8 @@ impl Integrity {
                 retention_days: me.settings.retention_days,
                 deep,
             })?;
+            // A cancelled verification is neither a clean report nor an alert.
+            anyhow::ensure!(!me.stopping.load(Ordering::Relaxed), "server shutting down");
             chain::set_state(&conn, "last_verify", &serde_json::to_string(&report)?)?;
             if !report.ok {
                 me.alert(&a, &report);
@@ -823,7 +862,10 @@ pub fn verify_command(
         });
     let report = secops_integrity::verify(&VerifyInput {
         conn: &conn,
-        partitions: Some((&StorePartitions(&store), &s.manifests)),
+        partitions: Some((
+            &StorePartitions(&store, &AtomicBool::new(false)),
+            &s.manifests,
+        )),
         trusted_key: trusted.as_ref(),
         signing_key: signing.as_ref().map(|k| k.public()),
         witnesses: &copies,
@@ -921,6 +963,39 @@ pub fn report_text(r: &Report) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupted_scan_preserves_seal_and_retries_the_whole_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("events"), 30).unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        secops_integrity::init(&conn).unwrap();
+        let manifests = dir.path().join("manifests");
+        let t = OffsetDateTime::now_utc();
+        let mut original = secops_core::Event::new("test", "sample", "original");
+        original.time = t - time::Duration::days(2);
+        let day = original.time.date();
+        store.append(&[original]).unwrap();
+        store.commit().unwrap();
+        let cancel = AtomicBool::new(false);
+        let source = StorePartitions(&store, &cancel);
+        let sweep = || partitions::sweep(&conn, &source, &manifests, t, 30, time::Duration::ZERO);
+        assert_eq!(sweep().unwrap().sealed, vec![day]);
+        let path = partitions::manifest_path(&manifests, day);
+        let before = std::fs::read(&path).unwrap();
+        let mut late = secops_core::Event::new("test", "sample", "late");
+        late.time = t - time::Duration::days(2);
+        store.append(&[late]).unwrap();
+        store.commit().unwrap();
+        cancel.store(true, Ordering::Relaxed);
+        assert!(sweep().is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(partitions::latest_by_day(&conn).unwrap()[&day].events, 1);
+        cancel.store(false, Ordering::Relaxed);
+        assert_eq!(sweep().unwrap().resealed.len(), 1);
+        assert_eq!(partitions::latest_by_day(&conn).unwrap()[&day].events, 2);
+        assert_eq!(partitions::Manifest::load(&path).unwrap().len(), 2);
+    }
 
     #[test]
     fn url_hosts() {

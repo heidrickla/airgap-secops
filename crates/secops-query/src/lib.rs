@@ -9,9 +9,10 @@
 //! ```
 //!
 //! The search stage lowers to a [`secops_store::Filter`]; the store answers what
-//! its index can and checks the rest per event. The commands then run in
-//! memory over rows. [`QueryEngineImpl`] implements [`secops_core::QueryEngine`].
+//! its index can and checks the rest per event. Commands consume a row at
+//! a time and retain only their working state. [`QueryEngineImpl`] implements [`secops_core::QueryEngine`].
 
+mod aggregate;
 pub mod ast;
 mod eval;
 mod exec;
@@ -29,7 +30,7 @@ use secops_core::{QueryEngine, QueryError, QueryResult, TimeRange};
 use secops_store::{CmpOp, Filter, Store};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use time::{Duration, OffsetDateTime, PrimitiveDateTime, UtcOffset};
 
 /// Default cap on events a piped query reads before its commands run.
@@ -119,6 +120,36 @@ pub struct QueryEngineImpl {
     store: Arc<Store>,
     ioc: RwLock<Option<IocMatcher>>,
     max_scan: u64,
+    scans: Slots,
+}
+
+/// Keep simultaneous dashboard panels and automatic jobs from multiplying
+/// the scan buffer and group budget. Small plain searches stay independent.
+#[derive(Default)]
+struct Slots {
+    busy: Mutex<usize>,
+    ready: Condvar,
+}
+
+struct Slot<'a>(&'a Slots);
+
+impl Slots {
+    fn enter(&self) -> Slot<'_> {
+        let n = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+        let mut available = self
+            .ready
+            .wait_while(n, |x| *x >= 2)
+            .unwrap_or_else(|e| e.into_inner());
+        *available += 1;
+        Slot(self)
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        *self.0.busy.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        self.0.ready.notify_one();
+    }
 }
 
 fn storage(e: secops_store::StoreError) -> QueryError {
@@ -131,6 +162,7 @@ impl QueryEngineImpl {
             store,
             ioc: RwLock::new(None),
             max_scan: DEFAULT_MAX_SCAN,
+            scans: Slots::default(),
         }
     }
 
@@ -162,10 +194,25 @@ impl QueryEngineImpl {
         let filter = q.filter();
 
         if q.commands.is_empty() {
-            // A plain search needs only the newest `limit` events and a count.
+            // Count matches in the index where possible, then convert only
+            // the requested events. Never hold both events and result rows.
+            let _slot = (limit > 1_000).then(|| self.scans.enter());
             let matched = self.store.count(&filter, range).map_err(storage)?;
-            let events = self.store.search(&filter, range, limit).map_err(storage)?;
-            let rows: Vec<_> = events.iter().map(event_row).collect();
+            let mut rows = Vec::new();
+            let mut budget = exec::Budget::new();
+            let mut status = Ok(());
+            self.store
+                .scan_limit(&filter, range, limit as u64, &mut |event| {
+                    let row = event_row(&event);
+                    status = budget.retain_row(&row);
+                    if status.is_err() {
+                        return false;
+                    }
+                    rows.push(row);
+                    true
+                })
+                .map_err(storage)?;
+            status?;
             return Ok(QueryResult {
                 columns: exec::event_columns(&rows),
                 truncated: matched > rows.len() as u64,
@@ -174,37 +221,95 @@ impl QueryEngineImpl {
                 series_span_secs: None,
             });
         }
+        let [result] = self.pipelines(&filter, range, [(&q.commands, limit)])?;
+        Ok(result)
+    }
 
-        let mut rows = Vec::new();
-        let cap = self.max_scan;
-        let matched = self
-            .store
-            .scan(&filter, range, &mut |e| {
-                rows.push(event_row(&e));
-                (rows.len() as u64) < cap
-            })
-            .map_err(storage)?;
-        let capped = matched >= cap;
+    /// Run up to four aggregations over one snapshot of the same events.
+    /// The search and range belong to the whole set. Panels supply only the
+    /// piped commands so one panel cannot silently change another's input.
+    pub fn panels<const N: usize>(
+        &self,
+        search: &str,
+        range: TimeRange,
+        panels: [(&str, usize); N],
+    ) -> Result<[QueryResult; N], QueryError> {
+        let base = parse(search)?;
+        if N == 0 || N > 4 || !base.commands.is_empty() {
+            return Err(QueryError::Unknown(
+                "expected a search and 1 to 4 panels".into(),
+            ));
+        }
+        let queries = panels
+            .iter()
+            .map(|(pipe, _)| parse(pipe))
+            .collect::<Result<Vec<_>, _>>()?;
+        if queries.iter().any(|q| {
+            q.search.is_some()
+                || q.earliest.is_some()
+                || q.latest.is_some()
+                || q.commands.is_empty()
+        }) {
+            return Err(QueryError::Unknown(
+                "expected only piped commands for each panel".into(),
+            ));
+        }
+        self.pipelines(
+            &base.filter(),
+            base.time_range(range, OffsetDateTime::now_utc()),
+            std::array::from_fn(|i| (queries[i].commands.as_slice(), panels[i].1)),
+        )
+    }
+
+    fn pipelines<const N: usize>(
+        &self,
+        filter: &Filter,
+        range: TimeRange,
+        panels: [(&[Command], usize); N],
+    ) -> Result<[QueryResult; N], QueryError> {
         let ioc = self.ioc.read().unwrap_or_else(|e| e.into_inner()).clone();
         let ctx = exec::Ctx {
             range,
             ioc: ioc.as_ref(),
         };
-        let table = exec::Table {
-            columns: exec::event_columns(&rows),
-            rows,
-            span: None,
-        };
-        let mut t = exec::run(&q.commands, table, &ctx)?;
-        let truncated = capped || t.rows.len() > limit;
-        t.rows.truncate(limit);
-        Ok(QueryResult {
-            columns: t.columns,
-            rows: t.rows,
-            matched,
-            truncated,
-            series_span_secs: t.span,
-        })
+        let mut phases = panels
+            .iter()
+            .map(|(cmds, limit)| exec::Phase::new(cmds, &ctx, *limit))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut schema = exec::Schema::default();
+        let mut status = Ok(());
+        let _slot = self.scans.enter();
+        let matched = self
+            .store
+            .scan_limit(filter, range, self.max_scan, &mut |e| {
+                let row = event_row(&e);
+                schema.observe(&row);
+                // Hand ownership to the last panel. Earlier aggregates can
+                // share the original without retaining it.
+                let (last, others) = phases.split_last_mut().expect("at least one panel");
+                status = others
+                    .iter_mut()
+                    .try_for_each(|phase| phase.push_row(std::borrow::Cow::Borrowed(&row)))
+                    .and_then(|()| last.push(row));
+                status.is_ok()
+            })
+            .map_err(storage)?;
+        status?;
+        let columns = schema.columns();
+        let mut results = std::array::from_fn(|_| QueryResult::default());
+        for ((result, phase), (_, limit)) in results.iter_mut().zip(phases).zip(panels) {
+            let mut t = exec::complete(phase, columns.clone(), None)?;
+            let truncated = matched >= self.max_scan || t.rows.len() > limit;
+            t.rows.truncate(limit);
+            *result = QueryResult {
+                columns: t.columns,
+                rows: t.rows,
+                matched,
+                truncated,
+                series_span_secs: t.span,
+            };
+        }
+        Ok(results)
     }
 
     /// The field sidebar for a query: every field in the first
@@ -261,6 +366,33 @@ impl QueryEngine for QueryEngineImpl {
 mod tests {
     use super::*;
     use time::macros::datetime;
+
+    #[test]
+    fn third_heavy_query_waits_for_a_released_slot() {
+        let slots = Slots::default();
+        let a = slots.enter();
+        let b = slots.enter();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                tx.send("starting").unwrap();
+                let _c = slots.enter();
+                tx.send("admitted").unwrap();
+            });
+            assert_eq!(rx.recv().unwrap(), "starting");
+            assert!(
+                rx.recv_timeout(std::time::Duration::from_millis(50))
+                    .is_err()
+            );
+            drop(a);
+            assert_eq!(
+                rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap(),
+                "admitted"
+            );
+            drop(b);
+        });
+        assert_eq!(*slots.busy.lock().unwrap(), 0);
+    }
 
     #[test]
     fn relative_times_offset_and_snap() {

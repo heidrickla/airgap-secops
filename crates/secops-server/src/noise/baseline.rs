@@ -346,6 +346,9 @@ impl App {
                     .lock
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
+                if matches!(baseline::has_active(&self.db()), Ok(false)) {
+                    return;
+                }
                 let intel = self.baseline_intel(now);
                 let conn = self.db();
                 let facts = self.baseline_facts(&conn, intel);

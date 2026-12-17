@@ -1,11 +1,13 @@
 //! Running the piped commands over rows.
 
+use crate::aggregate::Acc;
 use crate::ast::{Agg, AggFunc, Command, SortKey};
 use crate::eval::{compare, eval, num_of, num_value, text_of, truthy};
 use secops_core::{Event, QueryError, Row, TimeRange};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -32,8 +34,6 @@ const EVENT_COLUMNS: &[&str] = &[
     "_time", "host", "source", "kind", "severity", "user", "src_ip", "dst_ip", "action", "message",
 ];
 
-/// `values()` keeps at most this many distinct values, as SPL does.
-const MAX_VALUES: usize = 100;
 /// Beyond this many buckets timechart shows only buckets that have data.
 const MAX_FILLED_BUCKETS: i64 = 10_000;
 
@@ -71,12 +71,35 @@ pub fn event_row(e: &Event) -> Row {
     r
 }
 
+/// Record the raw event schema across the whole scan, including matches past
+/// the requested result limit.
+#[derive(Default)]
+pub(crate) struct Schema([bool; EVENT_COLUMNS.len()]);
+
+impl Schema {
+    pub fn observe(&mut self, row: &Row) {
+        for (seen, field) in self.0.iter_mut().zip(EVENT_COLUMNS) {
+            if !*seen {
+                *seen = row.contains_key(*field);
+            }
+        }
+    }
+    pub fn columns(self) -> Vec<String> {
+        EVENT_COLUMNS
+            .iter()
+            .zip(self.0)
+            .filter(|(_, seen)| *seen)
+            .map(|(field, _)| (*field).to_owned())
+            .collect()
+    }
+}
+
 pub fn event_columns(rows: &[Row]) -> Vec<String> {
-    EVENT_COLUMNS
-        .iter()
-        .filter(|c| rows.iter().any(|r| r.contains_key(**c)))
-        .map(|c| (*c).to_owned())
-        .collect()
+    let mut schema = Schema::default();
+    for row in rows {
+        schema.observe(row);
+    }
+    schema.columns()
 }
 
 /// A row's `_time` in microseconds: RFC 3339 text or epoch seconds.
@@ -96,128 +119,10 @@ fn format_micros(us: i64) -> Value {
         .map_or(Value::Null, Value::String)
 }
 
-pub fn run(commands: &[Command], mut t: Table, ctx: &Ctx<'_>) -> Result<Table, QueryError> {
-    for cmd in commands {
-        t = step(cmd, t, ctx)?;
-    }
-    Ok(t)
-}
-
 fn add_column(columns: &mut Vec<String>, name: &str) {
     if !columns.iter().any(|c| c == name) {
         columns.push(name.to_owned());
     }
-}
-
-fn step(cmd: &Command, mut t: Table, ctx: &Ctx<'_>) -> Result<Table, QueryError> {
-    match cmd {
-        Command::Where(e) => t.rows.retain(|r| truthy(&eval(e, r))),
-        Command::Eval(assignments) => {
-            for row in &mut t.rows {
-                for (name, e) in assignments {
-                    match eval(e, row) {
-                        Value::Null => row.remove(name),
-                        v => row.insert(name.clone(), v),
-                    };
-                }
-            }
-            for (name, _) in assignments {
-                add_column(&mut t.columns, name);
-            }
-        }
-        Command::Stats { aggs, by } => {
-            t = Table {
-                columns: by
-                    .iter()
-                    .chain(aggs.iter().map(|a| &a.name))
-                    .cloned()
-                    .collect(),
-                rows: stats(&t.rows, aggs, by),
-                span: None,
-            };
-        }
-        Command::Timechart {
-            span,
-            aggs,
-            by,
-            limit,
-        } => t = timechart(&t.rows, *span, aggs, by.as_deref(), *limit, ctx.range),
-        Command::Sort { keys, limit } => {
-            t.rows.sort_by(|a, b| sort_order(a, b, keys));
-            if let Some(n) = limit {
-                t.rows.truncate(*n);
-            }
-        }
-        Command::Head(n) => t.rows.truncate(*n),
-        Command::Tail(n) => {
-            // Like SPL: the last n rows, last first.
-            let keep = t.rows.len().saturating_sub(*n);
-            t.rows.drain(..keep);
-            t.rows.reverse();
-        }
-        Command::Table(fields) => {
-            for row in &mut t.rows {
-                row.retain(|k, _| fields.contains(k));
-            }
-            t.columns = fields.clone();
-        }
-        Command::Fields { remove, fields } => {
-            for row in &mut t.rows {
-                row.retain(|k, _| fields.contains(k) != *remove);
-            }
-            if *remove {
-                t.columns.retain(|c| !fields.contains(c));
-            } else {
-                t.columns = fields.clone();
-            }
-        }
-        Command::Rename(pairs) => {
-            for row in &mut t.rows {
-                for (from, to) in pairs {
-                    if let Some(v) = row.remove(from) {
-                        row.insert(to.clone(), v);
-                    }
-                }
-            }
-            for (from, to) in pairs {
-                for c in &mut t.columns {
-                    if c == from {
-                        c.clone_from(to);
-                    }
-                }
-            }
-        }
-        Command::Dedup(fields) => {
-            let mut seen = HashSet::new();
-            t.rows
-                .retain(|r| key_of(r, fields).is_some_and(|k| seen.insert(k)));
-        }
-        Command::Top { n, fields, rare } => {
-            t = Table {
-                columns: fields
-                    .iter()
-                    .cloned()
-                    .chain(["count".into(), "percent".into()])
-                    .collect(),
-                rows: top(&t.rows, fields, *n, *rare),
-                span: None,
-            };
-        }
-        Command::LookupIoc { field } => {
-            let Some(is_ioc) = ctx.ioc else {
-                return Err(QueryError::Unknown(
-                    "lookup ioc (no IOC source is set on the query engine)".into(),
-                ));
-            };
-            for row in &mut t.rows {
-                let hit = row.get(field).and_then(text_of).is_some_and(|v| is_ioc(&v));
-                let before = row.get("ioc").is_some_and(truthy);
-                row.insert("ioc".into(), Value::Bool(before || hit));
-            }
-            add_column(&mut t.columns, "ioc");
-        }
-    }
-    Ok(t)
 }
 
 /// The values of `fields` as text, or `None` when any is missing.
@@ -247,115 +152,6 @@ fn sort_order(a: &Row, b: &Row, keys: &[SortKey]) -> Ordering {
     Ordering::Equal
 }
 
-fn stats(rows: &[Row], aggs: &[Agg], by: &[String]) -> Vec<Row> {
-    let mut groups: BTreeMap<Vec<String>, Vec<usize>> = BTreeMap::new();
-    for (i, r) in rows.iter().enumerate() {
-        // As in SPL, rows missing a by-field are left out.
-        if let Some(k) = key_of(r, by) {
-            groups.entry(k).or_default().push(i);
-        }
-    }
-    if by.is_empty() && groups.is_empty() {
-        groups.insert(Vec::new(), Vec::new());
-    }
-    groups
-        .into_iter()
-        .map(|(key, members)| {
-            let mut out = Row::new();
-            for (f, v) in by.iter().zip(key) {
-                out.insert(f.clone(), Value::String(v));
-            }
-            for a in aggs {
-                out.insert(a.name.clone(), aggregate(a, rows, &members));
-            }
-            out
-        })
-        .collect()
-}
-
-/// One aggregation over the rows at `members`.
-fn aggregate(agg: &Agg, rows: &[Row], members: &[usize]) -> Value {
-    let values = || {
-        members.iter().filter_map(|&i| match &agg.field {
-            Some(f) => rows[i].get(f).filter(|v| !v.is_null()),
-            None => None,
-        })
-    };
-    match agg.func {
-        AggFunc::Count => match agg.field {
-            None => Value::from(members.len()),
-            Some(_) => Value::from(values().count()),
-        },
-        AggFunc::Dc => Value::from(values().filter_map(text_of).collect::<HashSet<_>>().len()),
-        AggFunc::Sum => {
-            let nums: Vec<f64> = values().filter_map(num_of).collect();
-            if nums.is_empty() {
-                Value::Null
-            } else {
-                num_value(nums.iter().sum())
-            }
-        }
-        AggFunc::Avg => {
-            let nums: Vec<f64> = values().filter_map(num_of).collect();
-            if nums.is_empty() {
-                Value::Null
-            } else {
-                num_value(nums.iter().sum::<f64>() / nums.len() as f64)
-            }
-        }
-        AggFunc::Min | AggFunc::Max => {
-            let want = if agg.func == AggFunc::Min {
-                Ordering::Less
-            } else {
-                Ordering::Greater
-            };
-            let all: Vec<&Value> = values().collect();
-            // Numeric when every value is a number, otherwise by text, as SPL does.
-            if all.iter().all(|v| num_of(v).is_some()) {
-                all.iter()
-                    .filter_map(|v| num_of(v))
-                    .reduce(|a, b| {
-                        if b.partial_cmp(&a) == Some(want) {
-                            b
-                        } else {
-                            a
-                        }
-                    })
-                    .map_or(Value::Null, num_value)
-            } else {
-                all.iter()
-                    .filter_map(|v| text_of(v))
-                    .reduce(|a, b| if b.cmp(&a) == want { b } else { a })
-                    .map_or(Value::Null, Value::String)
-            }
-        }
-        AggFunc::Values => Value::Array(
-            values()
-                .filter_map(text_of)
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .take(MAX_VALUES)
-                .map(Value::String)
-                .collect(),
-        ),
-        AggFunc::Earliest | AggFunc::Latest => {
-            let field = agg.field.as_deref().unwrap_or("_time");
-            let timed = members.iter().filter_map(|&i| {
-                Some((
-                    row_time(&rows[i])?,
-                    rows[i].get(field).filter(|v| !v.is_null())?,
-                ))
-            });
-            let pick = if agg.func == AggFunc::Earliest {
-                timed.min_by_key(|(t, _)| *t)
-            } else {
-                timed.max_by_key(|(t, _)| *t)
-            };
-            pick.map_or(Value::Null, |(_, v)| v.clone())
-        }
-    }
-}
-
 /// Picks a span giving about a hundred buckets over the range.
 fn auto_span(range: TimeRange) -> i64 {
     const LADDER: &[i64] = &[
@@ -378,142 +174,603 @@ fn auto_span(range: TimeRange) -> i64 {
         .unwrap_or(30 * 86_400)
 }
 
-fn timechart(
-    rows: &[Row],
-    span: Option<i64>,
-    aggs: &[Agg],
-    by: Option<&str>,
-    limit: usize,
-    range: TimeRange,
-) -> Table {
-    let span = span.unwrap_or_else(|| auto_span(range));
-    let span_us = span * 1_000_000;
-    let bucket_of = |us: i64| us.div_euclid(span_us) * span_us;
+/// Estimate retained heap, including tree nodes and strings. This is separate
+/// from the event scan cap: a large count is cheap, millions of groups are not.
+/// Refuse an oversized exact result instead of emitting a partial aggregate.
+const WORKING_BYTES: usize = 128 * 1024 * 1024;
+pub(crate) struct Budget(usize);
 
-    // Series per by-value; beyond `limit` the smallest are folded into OTHER.
-    let series_of: Vec<Option<String>> = rows
-        .iter()
-        .map(|r| by.map(|f| r.get(f).and_then(text_of).unwrap_or_else(|| "NULL".into())))
-        .collect();
-    let mut totals: HashMap<&str, usize> = HashMap::new();
-    for s in series_of.iter().flatten() {
-        *totals.entry(s.as_str()).or_default() += 1;
-    }
-    let mut ranked: Vec<(&str, usize)> = totals.into_iter().collect();
-    ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-    let kept: HashSet<&str> = ranked.iter().take(limit).map(|(s, _)| *s).collect();
-    let folded = ranked.len() > kept.len();
-
-    let mut cells: BTreeMap<i64, BTreeMap<String, Vec<usize>>> = BTreeMap::new();
-    for (i, r) in rows.iter().enumerate() {
-        let Some(t) = row_time(r) else { continue };
-        let series = match &series_of[i] {
-            None => String::new(),
-            Some(s) if kept.contains(s.as_str()) => s.clone(),
-            Some(_) => "OTHER".into(),
-        };
-        cells
-            .entry(bucket_of(t))
-            .or_default()
-            .entry(series)
-            .or_default()
-            .push(i);
+impl Budget {
+    pub fn new() -> Self {
+        Self(WORKING_BYTES)
     }
 
-    let mut series: Vec<String> = match by {
-        None => vec![String::new()],
-        Some(_) => {
-            let mut s: Vec<String> = kept.iter().map(|s| (*s).to_owned()).collect();
-            s.sort();
-            if folded {
-                s.push("OTHER".into());
-            }
-            s
-        }
-    };
-    series.dedup();
-    let column = |agg: &Agg, s: &str| match (by, aggs.len()) {
-        (None, _) => agg.name.clone(),
-        (Some(_), 1) => s.to_owned(),
-        (Some(_), _) => format!("{}: {s}", agg.name),
-    };
-
-    let first = bucket_of((range.from.unix_timestamp_nanos() / 1000) as i64);
-    // The range end is exclusive, so its own bucket is filled only if it starts earlier.
-    let last = bucket_of((range.to.unix_timestamp_nanos() / 1000) as i64 - 1);
-    let fill = last >= first && (last - first) / span_us < MAX_FILLED_BUCKETS;
-    let buckets: Vec<i64> = if fill {
-        let mut b: BTreeSet<i64> = (0..=(last - first) / span_us)
-            .map(|k| first + k * span_us)
-            .collect();
-        b.extend(cells.keys());
-        b.into_iter().collect()
-    } else {
-        cells.keys().copied().collect()
-    };
-
-    let empty = BTreeMap::new();
-    let mut out = Vec::with_capacity(buckets.len());
-    for b in buckets {
-        let in_bucket = cells.get(&b).unwrap_or(&empty);
-        let mut row = Row::new();
-        row.insert("_time".into(), format_micros(b));
-        for s in &series {
-            let members = in_bucket.get(s).map_or(&[][..], Vec::as_slice);
-            for agg in aggs {
-                let v = match agg.func {
-                    AggFunc::Count | AggFunc::Dc if members.is_empty() => Value::from(0),
-                    _ if members.is_empty() => Value::Null,
-                    _ => aggregate(agg, rows, members),
-                };
-                row.insert(column(agg, s), v);
-            }
-        }
-        out.push(row);
+    pub fn retain_row(&mut self, row: &Row) -> Result<(), QueryError> {
+        self.charge(row_cost(row))
     }
-    let mut columns = vec!["_time".to_owned()];
-    for s in &series {
-        for agg in aggs {
-            columns.push(column(agg, s));
-        }
+
+    pub fn charge(&mut self, bytes: usize) -> Result<(), QueryError> {
+        self.0 = self.0.checked_sub(bytes).ok_or(QueryError::Capacity)?;
+        Ok(())
     }
-    Table {
-        columns,
-        rows: out,
-        span: Some(span),
+    pub fn release(&mut self, bytes: usize) {
+        self.0 = self.0.saturating_add(bytes);
     }
 }
 
-fn top(rows: &[Row], fields: &[String], n: usize, rare: bool) -> Vec<Row> {
-    let mut counts: HashMap<Vec<String>, u64> = HashMap::new();
-    for r in rows {
-        if let Some(k) = key_of(r, fields) {
-            *counts.entry(k).or_default() += 1;
+pub(crate) fn value_cost(v: &Value) -> usize {
+    match v {
+        Value::String(s) => s.len(),
+        Value::Array(a) => a.iter().map(|v| value_cost(v) + size_of::<Value>()).sum(),
+        Value::Object(m) => m.iter().map(|(k, v)| k.len() + 128 + value_cost(v)).sum(),
+        _ => 0,
+    }
+}
+
+fn row_cost(row: &Row) -> usize {
+    256 + row
+        .iter()
+        .map(|(k, v)| 128 + k.len() + value_cost(v))
+        .sum::<usize>()
+}
+
+fn key_cost(k: &[String]) -> usize {
+    96 + k.iter().map(|s| s.len() + 48).sum::<usize>()
+}
+
+#[derive(Default)]
+struct RowState {
+    count: usize,
+    seen: HashSet<Vec<String>>,
+}
+
+impl RowState {
+    fn apply(
+        &mut self,
+        cmd: &Command,
+        row: &mut Row,
+        ctx: &Ctx<'_>,
+        budget: &mut Budget,
+    ) -> Result<bool, QueryError> {
+        match cmd {
+            Command::Where(e) => return Ok(truthy(&eval(e, row))),
+            Command::Eval(assignments) => {
+                for (name, e) in assignments {
+                    match eval(e, row) {
+                        Value::Null => row.remove(name),
+                        v => row.insert(name.clone(), v),
+                    };
+                }
+            }
+            Command::Table(fields) => row.retain(|k, _| fields.contains(k)),
+            Command::Fields { remove, fields } => row.retain(|k, _| fields.contains(k) != *remove),
+            Command::Rename(pairs) => {
+                for (from, to) in pairs {
+                    if let Some(v) = row.remove(from) {
+                        row.insert(to.clone(), v);
+                    }
+                }
+            }
+            Command::Dedup(fields) => {
+                let Some(k) = key_of(row, fields) else {
+                    return Ok(false);
+                };
+                let cost = key_cost(&k);
+                if !self.seen.insert(k) {
+                    return Ok(false);
+                }
+                budget.charge(cost)?;
+            }
+            Command::Head(n) => {
+                if self.count >= *n {
+                    return Ok(false);
+                }
+                self.count += 1;
+            }
+            Command::LookupIoc { field } => {
+                let test = ctx.ioc.expect("lookup validated before scanning");
+                let hit = row.get(field).and_then(text_of).is_some_and(|v| test(&v));
+                let before = row.get("ioc").is_some_and(truthy);
+                row.insert("ioc".into(), Value::Bool(before || hit));
+            }
+            _ => unreachable!("a blocking command ends the row stage"),
+        }
+        Ok(true)
+    }
+}
+
+fn columns_after(mut columns: Vec<String>, cmds: &[Command]) -> Vec<String> {
+    for cmd in cmds {
+        match cmd {
+            Command::Eval(assignments) => {
+                for (name, _) in assignments {
+                    add_column(&mut columns, name);
+                }
+            }
+            Command::Table(fields)
+            | Command::Fields {
+                remove: false,
+                fields,
+            } => columns.clone_from(fields),
+            Command::Fields {
+                remove: true,
+                fields,
+            } => columns.retain(|f| !fields.contains(f)),
+            Command::Rename(pairs) => {
+                for (from, to) in pairs {
+                    for c in &mut columns {
+                        if c == from {
+                            c.clone_from(to);
+                        }
+                    }
+                }
+            }
+            Command::LookupIoc { .. } => add_column(&mut columns, "ioc"),
+            _ => {}
         }
     }
-    let total: u64 = counts.values().sum();
-    let mut ranked: Vec<(Vec<String>, u64)> = counts.into_iter().collect();
-    ranked.sort_by(|a, b| {
-        let by_count = if rare { a.1.cmp(&b.1) } else { b.1.cmp(&a.1) };
-        by_count.then_with(|| a.0.cmp(&b.0))
-    });
-    ranked
-        .into_iter()
-        .take(n)
-        .map(|(key, count)| {
-            let mut row = Row::new();
-            for (f, v) in fields.iter().zip(key) {
-                row.insert(f.clone(), Value::String(v));
+    columns
+}
+
+/// A phase consumes all row-local commands and one ordering or reducing
+/// command. Its output, if needed, feeds the next phase in input order.
+enum Sink<'a> {
+    Output(Vec<Row>, usize),
+    Sort {
+        keys: &'a [SortKey],
+        keep: usize,
+        rows: Vec<Row>,
+    },
+    Tail(VecDeque<Row>, usize),
+    Stats {
+        by: &'a [String],
+        aggs: &'a [Agg],
+        groups: BTreeMap<Vec<String>, Vec<Acc>>,
+    },
+    Top {
+        fields: &'a [String],
+        n: usize,
+        rare: bool,
+        counts: HashMap<Vec<String>, u64>,
+    },
+    Chart(Chart<'a>),
+}
+
+pub(crate) struct Phase<'a> {
+    prefix: &'a [Command],
+    state: Vec<RowState>,
+    sink: Sink<'a>,
+    rest: &'a [Command],
+    ctx: &'a Ctx<'a>,
+    limit: usize,
+    budget: Budget,
+    ordinal: u64,
+    finished: bool,
+}
+
+impl<'a> Phase<'a> {
+    pub fn new(cmds: &'a [Command], ctx: &'a Ctx<'a>, limit: usize) -> Result<Self, QueryError> {
+        if ctx.ioc.is_none() && cmds.iter().any(|c| matches!(c, Command::LookupIoc { .. })) {
+            return Err(QueryError::Unknown(
+                "lookup ioc (no IOC source is set on the query engine)".into(),
+            ));
+        }
+        let boundary = cmds
+            .iter()
+            .position(|c| {
+                matches!(
+                    c,
+                    Command::Stats { .. }
+                        | Command::Timechart { .. }
+                        | Command::Top { .. }
+                        | Command::Sort { .. }
+                        | Command::Tail(_)
+                )
+            })
+            .unwrap_or(cmds.len());
+        let (prefix, blocking) = cmds.split_at(boundary);
+        let rest = blocking.get(1..).unwrap_or_default();
+        let sink = match blocking.first() {
+            None => Sink::Output(Vec::new(), limit.saturating_add(1)),
+            Some(Command::Tail(n)) => Sink::Tail(VecDeque::new(), *n),
+            Some(Command::Sort { keys, limit: n }) => {
+                let bound = match rest.first() {
+                    Some(Command::Head(k)) => *k,
+                    None => limit.saturating_add(1),
+                    _ => usize::MAX,
+                };
+                Sink::Sort {
+                    keys,
+                    keep: n.unwrap_or(usize::MAX).min(bound),
+                    rows: Vec::new(),
+                }
             }
-            row.insert("count".into(), Value::from(count));
-            let pct = count as f64 * 100.0 / total as f64;
-            row.insert(
-                "percent".into(),
-                num_value((pct * 10_000.0).round() / 10_000.0),
-            );
-            row
+            Some(Command::Top { n, fields, rare }) => Sink::Top {
+                fields,
+                n: *n,
+                rare: *rare,
+                counts: HashMap::new(),
+            },
+            Some(Command::Stats { aggs, by }) => Sink::Stats {
+                by,
+                aggs,
+                groups: BTreeMap::new(),
+            },
+            Some(Command::Timechart {
+                span,
+                aggs,
+                by,
+                limit,
+            }) => Sink::Chart(Chart::new(*span, aggs, by.as_deref(), *limit, ctx.range)?),
+            _ => unreachable!("the boundary is a blocking command"),
+        };
+        Ok(Self {
+            prefix,
+            state: (0..prefix.len()).map(|_| RowState::default()).collect(),
+            sink,
+            rest,
+            ctx,
+            limit,
+            budget: Budget::new(),
+            ordinal: 0,
+            finished: false,
         })
+    }
+
+    pub fn push(&mut self, row: Row) -> Result<(), QueryError> {
+        self.push_row(Cow::Owned(row))
+    }
+
+    /// Read-only aggregates can share a decoded row across dashboard panels.
+    /// A transforming command takes a private copy before it modifies the row.
+    pub fn push_row(&mut self, mut row: Cow<'_, Row>) -> Result<(), QueryError> {
+        if self.finished {
+            return Ok(());
+        }
+        self.ordinal += 1;
+        let budget = &mut self.budget;
+        for (state, cmd) in self.state.iter_mut().zip(self.prefix) {
+            let pass = state.apply(cmd, row.to_mut(), self.ctx, budget)?;
+            if matches!(cmd, Command::Head(n) if state.count >= *n) {
+                self.finished = true;
+            }
+            if !pass {
+                return Ok(());
+            }
+        }
+        match &mut self.sink {
+            Sink::Output(rows, cap) => {
+                budget.retain_row(&row)?;
+                rows.push(row.into_owned());
+                self.finished = rows.len() >= *cap;
+            }
+            Sink::Tail(rows, n) => {
+                if *n > 0 {
+                    if rows.len() == *n
+                        && let Some(old) = rows.pop_front()
+                    {
+                        budget.release(row_cost(&old));
+                    }
+                    budget.charge(row_cost(&row))?;
+                    rows.push_back(row.into_owned());
+                }
+            }
+            Sink::Sort { rows, keys, keep } => {
+                if *keep > 0 {
+                    budget.charge(row_cost(&row))?;
+                    rows.push(row.into_owned());
+                    if rows.len() >= keep.saturating_mul(2).max(128) {
+                        rows.sort_by(|a, b| sort_order(a, b, keys));
+                        for drop in rows.drain(*keep..) {
+                            budget.release(row_cost(&drop));
+                        }
+                    }
+                }
+            }
+            Sink::Stats { by, aggs, groups } => {
+                if let Some(key) = key_of(&row, by) {
+                    let group = match groups.entry(key) {
+                        std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                        std::collections::btree_map::Entry::Vacant(e) => {
+                            budget.charge(key_cost(e.key()))?;
+                            e.insert(Acc::group(aggs, budget)?)
+                        }
+                    };
+                    Acc::observe(group, aggs, &row, self.ordinal, budget)?;
+                }
+            }
+            Sink::Top { fields, counts, .. } => {
+                if let Some(key) = key_of(&row, fields) {
+                    let cost = key_cost(&key);
+                    let count = counts.entry(key).or_default();
+                    if *count == 0 {
+                        budget.charge(cost)?;
+                    }
+                    *count += 1;
+                }
+            }
+            Sink::Chart(chart) => chart.push(&row, self.ordinal, budget)?,
+        }
+        Ok(())
+    }
+
+    pub fn finish(self, columns: Vec<String>, span: Option<i64>) -> Result<Table, QueryError> {
+        let mut table = Table {
+            columns: columns_after(columns, self.prefix),
+            rows: Vec::new(),
+            span,
+        };
+        // Release all row-local state (in particular dedup sets) before
+        // materializing a reduced table. A stage never owns two full inputs.
+        drop(self.state);
+        let mut out = Budget::new();
+        let cap = match self.rest.first() {
+            Some(Command::Head(n)) => *n,
+            None => self.limit.saturating_add(1),
+            _ => usize::MAX,
+        };
+        match self.sink {
+            Sink::Output(rows, _) => table.rows = rows,
+            Sink::Tail(rows, _) => table.rows = rows.into_iter().rev().take(cap).collect(),
+            Sink::Sort {
+                keys,
+                keep,
+                mut rows,
+            } => {
+                rows.sort_by(|a, b| sort_order(a, b, keys));
+                rows.truncate(keep);
+                table.rows = rows;
+            }
+            Sink::Top {
+                fields,
+                n,
+                rare,
+                counts,
+            } => {
+                table.columns = fields
+                    .iter()
+                    .cloned()
+                    .chain(["count".into(), "percent".into()])
+                    .collect();
+                table.span = None;
+                let total: u64 = counts.values().sum();
+                let mut ranked: Vec<_> = counts.into_iter().collect();
+                ranked.sort_unstable_by(|a, b| {
+                    let order = if rare { a.1.cmp(&b.1) } else { b.1.cmp(&a.1) };
+                    order.then_with(|| a.0.cmp(&b.0))
+                });
+                for (key, count) in ranked.into_iter().take(n.min(cap)) {
+                    let mut row = key_row(fields, key);
+                    row.insert("count".into(), Value::from(count));
+                    let pct = count as f64 * 100.0 / total as f64;
+                    row.insert(
+                        "percent".into(),
+                        num_value((pct * 10_000.0).round() / 10_000.0),
+                    );
+                    out.charge(row_cost(&row))?;
+                    table.rows.push(row);
+                }
+            }
+            Sink::Stats {
+                by,
+                aggs,
+                mut groups,
+            } => {
+                if by.is_empty() && groups.is_empty() {
+                    groups.insert(Vec::new(), Acc::group(aggs, &mut out)?);
+                }
+                table.columns = by
+                    .iter()
+                    .chain(aggs.iter().map(|a| &a.name))
+                    .cloned()
+                    .collect();
+                table.span = None;
+                for (key, group) in groups.into_iter().take(cap) {
+                    let mut row = key_row(by, key);
+                    for (a, acc) in aggs.iter().zip(group) {
+                        row.insert(a.name.clone(), acc.finish(a.func));
+                    }
+                    out.charge(row_cost(&row))?;
+                    table.rows.push(row);
+                }
+            }
+            Sink::Chart(chart) => table = chart.finish(cap, &mut out)?,
+        }
+        Ok(table)
+    }
+}
+
+fn key_row(fields: &[String], key: Vec<String>) -> Row {
+    fields
+        .iter()
+        .cloned()
+        .zip(key.into_iter().map(Value::String))
         .collect()
+}
+
+/// Subsequent phases consume the previous output by value. Keep this loop
+/// iterative even for long pipelines.
+pub(crate) fn complete(
+    mut phase: Phase<'_>,
+    columns: Vec<String>,
+    span: Option<i64>,
+) -> Result<Table, QueryError> {
+    let mut input = (columns, span);
+    loop {
+        let (rest, ctx, limit) = (phase.rest, phase.ctx, phase.limit);
+        let t = phase.finish(input.0, input.1)?;
+        if rest.is_empty() {
+            return Ok(t);
+        }
+        phase = Phase::new(rest, ctx, limit)?;
+        for row in t.rows {
+            phase.push(row)?;
+        }
+        input = (t.columns, t.span);
+    }
+}
+
+#[cfg(test)]
+pub fn run(commands: &[Command], t: Table, ctx: &Ctx<'_>) -> Result<Table, QueryError> {
+    let mut phase = Phase::new(commands, ctx, usize::MAX)?;
+    for row in t.rows {
+        phase.push(row)?;
+    }
+    complete(phase, t.columns, t.span)
+}
+
+/// Track a small aggregate for each (bucket, series) pair. Once final totals
+/// establish the winning series, merge the remainder into OTHER per bucket.
+struct Chart<'a> {
+    range: TimeRange,
+    span_us: i64,
+    aggs: &'a [Agg],
+    by: Option<&'a str>,
+    limit: usize,
+    totals: HashMap<String, usize>,
+    cells: BTreeMap<i64, BTreeMap<String, Vec<Acc>>>,
+}
+
+impl<'a> Chart<'a> {
+    fn new(
+        span: Option<i64>,
+        aggs: &'a [Agg],
+        by: Option<&'a str>,
+        limit: usize,
+        range: TimeRange,
+    ) -> Result<Self, QueryError> {
+        let span_us = span
+            .unwrap_or_else(|| auto_span(range))
+            .checked_mul(1_000_000)
+            .filter(|s| *s > 0)
+            .ok_or(QueryError::Capacity)?;
+        Ok(Self {
+            range,
+            span_us,
+            aggs,
+            by,
+            limit,
+            totals: HashMap::new(),
+            cells: BTreeMap::new(),
+        })
+    }
+
+    fn push(&mut self, row: &Row, ordinal: u64, budget: &mut Budget) -> Result<(), QueryError> {
+        let series = match self.by {
+            Some(f) => {
+                let name = row
+                    .get(f)
+                    .and_then(text_of)
+                    .unwrap_or_else(|| "NULL".into());
+                let count = self.totals.entry(name.clone()).or_default();
+                if *count == 0 {
+                    budget.charge(96 + name.len())?;
+                }
+                *count += 1;
+                name
+            }
+            None => String::new(),
+        };
+        let Some(t) = row_time(row) else {
+            return Ok(());
+        };
+        let bucket = t.div_euclid(self.span_us).saturating_mul(self.span_us);
+        let cell = match self.cells.entry(bucket).or_default().entry(series) {
+            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::btree_map::Entry::Vacant(e) => {
+                budget.charge(160 + e.key().len())?;
+                e.insert(Acc::group(self.aggs, budget)?)
+            }
+        };
+        Acc::observe(cell, self.aggs, row, ordinal, budget)
+    }
+
+    fn finish(mut self, cap: usize, budget: &mut Budget) -> Result<Table, QueryError> {
+        let aggs = self.aggs;
+        let by = self.by;
+        let mut ranked: Vec<_> = self.totals.into_iter().collect();
+        ranked.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        let folded = ranked.len() > self.limit;
+        let kept: BTreeSet<String> = ranked
+            .into_iter()
+            .take(self.limit)
+            .map(|(s, _)| s)
+            .collect();
+        let mut series: Vec<_> = kept.iter().map(String::as_str).collect();
+        if by.is_none() {
+            series.push("");
+        }
+        if folded && !kept.contains("OTHER") {
+            series.push("OTHER");
+        }
+        let column = |agg: &Agg, s: &str| match (by, aggs.len()) {
+            (None, _) => agg.name.clone(),
+            (Some(_), 1) => s.to_owned(),
+            (Some(_), _) => format!("{}: {s}", agg.name),
+        };
+        let mut columns = vec!["_time".to_owned()];
+        for s in &series {
+            for a in aggs {
+                let name = column(a, s);
+                budget.charge(48 + name.len())?;
+                columns.push(name);
+            }
+        }
+        let bucket = |t: i64| t.div_euclid(self.span_us).saturating_mul(self.span_us);
+        let first = bucket((self.range.from.unix_timestamp_nanos() / 1000) as i64);
+        let last = bucket((self.range.to.unix_timestamp_nanos() / 1000) as i64 - 1);
+        let count = last.saturating_sub(first) / self.span_us;
+        if last >= first && count < MAX_FILLED_BUCKETS {
+            for k in 0..=count {
+                self.cells.entry(first + k * self.span_us).or_default();
+            }
+        }
+        let mut rows = Vec::new();
+        for (b, mut cells) in self.cells.into_iter().take(cap) {
+            if folded {
+                let mut other = cells.remove("OTHER");
+                cells.retain(|name, values| {
+                    if kept.contains(name) {
+                        return true;
+                    }
+                    let group = std::mem::take(values);
+                    if let Some(ref mut dst) = other {
+                        for ((acc, incoming), a) in dst.iter_mut().zip(group).zip(aggs) {
+                            acc.merge(incoming, a.func);
+                        }
+                    } else {
+                        other = Some(group);
+                    }
+                    false
+                });
+                if let Some(group) = other {
+                    cells.insert("OTHER".into(), group);
+                }
+            }
+            let mut row = Row::new();
+            row.insert("_time".into(), format_micros(b));
+            budget.charge(320)?;
+            for (i, s) in series.iter().enumerate() {
+                let mut group = cells.remove(*s).unwrap_or_default().into_iter();
+                for (j, a) in aggs.iter().enumerate() {
+                    let v = match group.next() {
+                        Some(acc) => acc.finish(a.func),
+                        None if matches!(a.func, AggFunc::Count | AggFunc::Dc) => Value::from(0),
+                        None => Value::Null,
+                    };
+                    let name = &columns[1 + i * aggs.len() + j];
+                    budget.charge(128 + name.len() + value_cost(&v))?;
+                    row.insert(name.clone(), v);
+                }
+            }
+            rows.push(row);
+        }
+        Ok(Table {
+            columns,
+            rows,
+            span: Some(self.span_us / 1_000_000),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -522,6 +779,67 @@ mod tests {
     use crate::parse::parse;
     use serde_json::json;
     use time::macros::datetime;
+
+    #[test]
+    fn high_cardinality_fails_explicitly_but_completed_heads_stop_retaining_keys() {
+        let range = TimeRange {
+            from: datetime!(2026-12-01 10:00 UTC),
+            to: datetime!(2026-12-01 13:00 UTC),
+        };
+        let ctx = Ctx { range, ioc: None };
+        for text in [
+            "| stats count by id",
+            "| stats dc(id)",
+            "| timechart span=1h count by id",
+            "| top 5 id",
+            "| dedup id | stats count",
+        ] {
+            let q = parse(text).unwrap();
+            let mut stage = Phase::new(&q.commands, &ctx, 100).unwrap();
+            stage.budget = Budget(1024);
+            let result = (0..100).try_for_each(|i| {
+                let row = Row::from([("id".into(), json!(i)), ("_time".into(), json!(1))]);
+                stage.push(row)
+            });
+            assert!(matches!(result, Err(QueryError::Capacity)), "{text}");
+        }
+        for text in [
+            "| dedup id | head 1 | stats count",
+            "| dedup id | head 1",
+            "| dedup id",
+        ] {
+            let q = parse(text).unwrap();
+            let mut stage = Phase::new(&q.commands, &ctx, 1).unwrap();
+            stage.budget = Budget(2048);
+            for i in 0..1000 {
+                stage.push(Row::from([("id".into(), json!(i))])).unwrap();
+            }
+            let out = complete(stage, vec!["id".into()], None).unwrap();
+            assert_eq!(out.rows.len(), if text == "| dedup id" { 2 } else { 1 });
+        }
+    }
+
+    #[test]
+    fn folded_series_merge_shared_values_and_break_timestamp_ties_in_scan_order() {
+        let mut rows = rows();
+        for (i, row) in rows.iter_mut().enumerate() {
+            row.insert("_time".into(), json!("2026-12-01T10:15:00Z"));
+            row.insert("v".into(), json!(i % 2));
+            row.insert("seq".into(), json!(i));
+        }
+        let table = run_on(
+            "| timechart span=1h limit=1 count, dc(v) as unique, avg(seq) as mean, earliest(seq) as first, latest(seq) as last by host",
+            rows,
+        );
+        let row = &table.rows[0];
+        // a and b each have seven events. The lexical tie-break keeps a.
+        assert_eq!(row["count: OTHER"], 13);
+        assert_eq!(row["unique: OTHER"], 2);
+        assert_eq!(row["first: OTHER"], 1);
+        assert_eq!(row["last: OTHER"], 19);
+        let expected = (0..20).filter(|i| i % 3 != 0).sum::<i32>() as f64 / 13.0;
+        assert_eq!(row["mean: OTHER"], json!(expected));
+    }
 
     fn rows() -> Vec<Row> {
         let mut out = Vec::new();

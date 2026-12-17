@@ -290,6 +290,9 @@ impl Snapshot {
 /// The ingest-time matcher: a snapshot and the compiled hunts behind locks, plus hit counts,
 /// sightings and hunt matches waiting to be saved.
 pub struct Matcher {
+    // Feed refreshes and manual edits can arrive together. Serialize the
+    // construction of replacement snapshots, never the readers.
+    rebuilding: Mutex<()>,
     snapshot: RwLock<Arc<Snapshot>>,
     hunts: RwLock<Arc<HuntSet>>,
     pending_hits: Mutex<HashMap<i64, u64>>,
@@ -320,6 +323,7 @@ fn tag_name(source: &str) -> String {
 impl Matcher {
     pub fn new() -> Matcher {
         Matcher {
+            rebuilding: Mutex::new(()),
             snapshot: RwLock::new(Arc::new(Snapshot::default())),
             hunts: RwLock::new(Arc::new(HuntSet::default())),
             pending_hits: Mutex::new(HashMap::new()),
@@ -345,8 +349,11 @@ impl Matcher {
     /// are not expired, score at least the floor and are on no enabled warninglist are loaded.
     /// Returns how many indicators are loaded.
     pub fn rebuild(&self, store: &IocStore, now: OffsetDateTime) -> Result<usize> {
-        let list = store.matchable(now, self.score_floor())?;
-        let adj = MemAdj::load(&store.conn())?;
+        let _guard = self
+            .rebuilding
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let adj = MemAdj::for_links(&store.conn())?;
         let actors = |i: &Ioc| -> Vec<String> {
             let r = ioc_ref(i.ioc_type, &i.value);
             if !adj.has(&r) {
@@ -361,7 +368,11 @@ impl Matcher {
             names.dedup();
             names
         };
-        let snap = Arc::new(Snapshot::from_matchable(&list, &actors));
+        let mut snap = Snapshot::default();
+        store.visit_matchable(now, self.score_floor(), |m| {
+            snap.insert(&m.ioc, m.score, m.sources, actors(&m.ioc));
+        })?;
+        let snap = Arc::new(snap);
         let hunts = Arc::new(HuntSet::load(store)?);
         let n = snap.len();
         *self

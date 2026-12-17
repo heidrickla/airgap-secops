@@ -61,6 +61,8 @@ pub enum Job {
 
 pub struct App {
     pub cfg: Config,
+    // Held for the life of the server, including outstanding blocking tasks.
+    _data_lock: std::fs::File,
     db_path: PathBuf,
     db: Mutex<Connection>,
     pub limiter: crate::auth::LoginLimiter,
@@ -127,6 +129,7 @@ impl Background {
     /// Stops the sources first, then lets the writer drain what they sent and
     /// commit, so nothing accepted is lost.
     pub async fn shutdown(self, app: &App) {
+        app.integrity.begin_shutdown();
         for l in &self.listeners {
             l.stop();
         }
@@ -295,10 +298,25 @@ impl App {
     pub async fn start(cfg: Config) -> anyhow::Result<(Arc<App>, Background)> {
         std::fs::create_dir_all(&cfg.data_dir)
             .with_context(|| format!("creating {}", cfg.data_dir.display()))?;
+        let data_lock = std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(cfg.data_dir.join(".server.lock"))?;
+        data_lock
+            .try_lock()
+            .context("locking the SecOps data directory for one server")?;
         let db_path = cfg.data_dir.join("soc.db");
         let conn = db::open(&db_path)?;
         db::init(&conn)?;
         let now = OffsetDateTime::now_utc();
+        let interrupted = secops_playbook::mark_interrupted(&conn, now)?;
+        if interrupted > 0 {
+            tracing::warn!(
+                interrupted,
+                "closed interrupted playbook runs without replay"
+            );
+        }
 
         let store = Arc::new(
             Store::open(cfg.data_dir.join("events"), cfg.retention_days)
@@ -399,6 +417,7 @@ impl App {
             secops_analyst::Analyst::new(&cfg.analyst).context("the [analyst] section")?;
         let notify = crate::notify::build(&cfg.notify, &db_path)?;
         let app = Arc::new(App {
+            _data_lock: data_lock,
             feeds: FeedScanner::new(cfg.intel.inbox.clone()),
             cfg,
             db_path,

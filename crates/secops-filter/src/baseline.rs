@@ -1335,6 +1335,16 @@ pub struct RunReport {
     pub revoked_ids: Vec<String>,
 }
 
+/// Avoid building a snapshot of all indicators on every minute tick when
+/// there are no active suppressions to check.
+pub fn has_active(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM noise_baseline WHERE status = ?1)",
+        [Status::Active.as_str()],
+        |r| r.get(0),
+    )?)
+}
+
 /// Guards every active entry; those that fail are revoked. An entry whose
 /// suppression was removed or changed by hand is revoked too. Runs every
 /// minute.

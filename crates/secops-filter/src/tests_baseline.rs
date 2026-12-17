@@ -523,7 +523,9 @@ fn a_failing_guard_revokes_an_active_entry_and_reports_what_it_held() {
     let c = db();
     let id = feed(&c, "10.40.0.9", "10.40.0.5", T0, 30);
     let now = T0 + Duration::hours(30);
+    assert!(!baseline::has_active(&c).unwrap());
     baseline::run(&c, &cfg(), &clean(), now).unwrap();
+    assert!(baseline::has_active(&c).unwrap());
     assert_eq!(
         baseline::get(&c, &id).unwrap().unwrap().status,
         Status::Active
@@ -545,6 +547,7 @@ fn a_failing_guard_revokes_an_active_entry_and_reports_what_it_held() {
     f.contained.insert("ip:10.40.0.9".into());
     let later = now + Duration::minutes(5);
     let revs = baseline::check_active(&c, &cfg(), &f, later).unwrap();
+    assert!(!baseline::has_active(&c).unwrap());
     assert_eq!(revs.len(), 1);
     let r = &revs[0];
     assert_eq!(r.group.id, id);

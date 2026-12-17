@@ -43,6 +43,8 @@ The same rules give the signed checkpoint payload and the witness lines.
 
 Once a UTC day has ended and `seal_delay_minutes` (60) passed, the sweeper seals it: it reads every stored event of the day and writes a manifest file to `data_dir/integrity/manifests/YYYY-MM-DD.manifest` with one 32-byte entry per event, sorted: the event id (16 bytes, the UUID) and the first 16 bytes of the SHA-256 of the event's stored JSON. The `seal` record chains the event count and the SHA-256 of the file. Late events that only add to a sealed day are resealed (`reseal`, with the previous digest and the number added). When retention deletes a day, the sweeper chains a `drop` record (`day`, `events`, `digest`, `last_hash` = the hash of the day's last record, `retention_days`, `cutoff`) and the partitions stream is checkpointed at once, so a retention drop is signed and never reads as tampering.
 
+Sealing and verification share one lock per server. They read committed documents one block at a time and compare the two sorted manifests in order, including duplicate IDs. Stopping the server during a scan discards the incomplete read. The previous manifest stays in place and the next sweep retries the day. An interrupted verification does not replace the last completed report.
+
 ## Signed checkpoints
 
 Every `checkpoint_minutes` (15) the server signs each stream's head. The signature is ed25519 over the canonical JSON of `{"head","key","seq","stream","time","type":"airgap-secops/checkpoint/v1"}` (`head` in hex, `time` in Unix seconds, `key` the key id). Checkpoints are kept in `integrity_checkpoints` with their delivery to each witness.

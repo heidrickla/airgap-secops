@@ -22,6 +22,8 @@ Paths outside `/api` serve the UI files (`/` is `index.html`, `/login.html` the 
 
 ## Search and data
 
+Piped queries report `truncated` at the scan limit or when output rows exceed the requested limit. A query whose retained groups, values or rows exceed the memory budget returns HTTP 400. Use a shorter time range, a more selective search or fewer groups. The server never returns a partial aggregation as a successful response to a memory error.
+
 | Method | Path | Body or query | Returns |
 |---|---|---|---|
 | POST | `/api/search` | `{"query","from","to","limit"}`; `from` and `to` take RFC 3339, `YYYY-MM-DDTHH:MM` (UTC), `-24h`, `-7d` or `now`; defaults `-24h` to `now`, limit 500, at most 10000 | secops-core `QueryResult` `{"columns","rows","matched","truncated","series_span_secs"?}`; a `timechart` result has `_time` first, then one numeric column per series |

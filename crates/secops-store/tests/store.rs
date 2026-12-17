@@ -146,6 +146,62 @@ fn search_returns_the_newest_events_first() {
 }
 
 #[test]
+fn scan_limit_counts_the_stop_event_and_skips_unneeded_days() {
+    let (dir, store, events) = store_with_events();
+    drop(store);
+    let store = Store::open(dir.path(), 30).unwrap();
+    assert_eq!(
+        store
+            .scan_limit(&Filter::All, whole(), 0, &mut |_| panic!("zero limit"))
+            .unwrap(),
+        0
+    );
+    assert!(store.open_partitions().is_empty());
+
+    let mut seen = Vec::new();
+    let count = store
+        .scan_limit(&Filter::All, whole(), u64::MAX, &mut |event| {
+            seen.push(event.id);
+            seen.len() < 4
+        })
+        .unwrap();
+    assert_eq!(count, 4);
+    assert_eq!(
+        seen,
+        events
+            .iter()
+            .rev()
+            .take(4)
+            .map(|e| e.id)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        store.open_partitions(),
+        vec![(DAY0 + Duration::days(2)).date()]
+    );
+
+    let limit = PER_DAY + 1;
+    seen.clear();
+    let count = store
+        .scan_limit(&Filter::All, whole(), limit as u64, &mut |event| {
+            seen.push(event.id);
+            true
+        })
+        .unwrap();
+    assert_eq!(count, limit as u64);
+    assert_eq!(
+        seen,
+        events
+            .iter()
+            .rev()
+            .take(limit)
+            .map(|e| e.id)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(store.open_partitions().len(), 2);
+}
+
+#[test]
 fn time_ranges_include_from_and_exclude_to() {
     let (_dir, store, events) = store_with_events();
     let first = events[0].time;
@@ -265,6 +321,18 @@ fn day_documents_visits_each_live_committed_copy_in_one_day() {
         serde_json::to_string(&replaced).unwrap(),
     ];
     wanted.sort();
+    let mut visits = 0;
+    let stopped = store.try_day_documents(day, &mut |_| {
+        visits += 1;
+        if visits == 2 {
+            return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
+        }
+        Ok(())
+    });
+    assert!(
+        matches!(stopped, Err(secops_store::StoreError::Io(e)) if e.kind() == std::io::ErrorKind::Interrupted)
+    );
+    assert_eq!(visits, 2);
     assert_eq!(documents(), wanted);
     assert_eq!(store.open_partitions(), vec![day]);
 }

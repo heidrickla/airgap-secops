@@ -67,7 +67,9 @@ impl App {
             .run_feed(name, &self.fetch_options(), OffsetDateTime::now_utc())?;
         tracing::info!(feed = %out.feed, status = %out.status, added = out.added, updated = out.updated,
             objects = out.objects, vulns = out.vulns, "intel feed ran");
-        self.intel_changed(out.report.new_iocs.clone());
+        if out.status != "not_modified" {
+            self.intel_changed(out.report.new_iocs.clone());
+        }
         Ok(out)
     }
 
