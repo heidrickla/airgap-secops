@@ -134,6 +134,45 @@ fn counts_and_searches_agree_with_the_in_memory_meaning() {
 }
 
 #[test]
+fn activity_agrees_with_events_across_days_postfilters_and_partial_hours() {
+    let (_dir, store, events) = store_with_events();
+    let range = TimeRange {
+        from: DAY0 + Duration::seconds(71),
+        to: DAY0 + Duration::days(2) + Duration::seconds(71 * 900),
+    };
+    for filter in [
+        Filter::All,
+        Filter::eq("host", "WEB1"),
+        Filter::eq("message", "*failed*"),
+        Filter::eq("src_ip", "192.0.2.254"),
+    ] {
+        let matches: Vec<_> = events
+            .iter()
+            .filter(|e| e.time >= range.from && e.time < range.to && filter.matches(e))
+            .collect();
+        let a = store.activity(&filter, range).unwrap();
+        assert_eq!(a.first, matches.iter().map(|e| e.time).min());
+        assert_eq!(a.last, matches.iter().map(|e| e.time).max());
+        assert_eq!(a.hours.len(), 25);
+        for (hour, n) in a.hours {
+            assert_eq!(
+                n as usize,
+                matches
+                    .iter()
+                    .filter(|e| e.time >= range.to - Duration::hours(24)
+                        && e.time.unix_timestamp().div_euclid(3600) == hour)
+                    .count()
+            );
+        }
+    }
+    let hour = TimeRange {
+        from: DAY0,
+        to: DAY0 + Duration::hours(1),
+    };
+    assert_eq!(store.activity(&Filter::All, hour).unwrap().hours.len(), 1);
+}
+
+#[test]
 fn search_returns_the_newest_events_first() {
     let (_dir, store, events) = store_with_events();
     let found = store.search(&Filter::All, whole(), 3).unwrap();

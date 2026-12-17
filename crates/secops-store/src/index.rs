@@ -40,7 +40,7 @@ pub(crate) struct Fields {
     pub time: Field,
     message: Field,
     /// `name SEP lowercase value` for every exact field.
-    kv: Field,
+    pub(crate) kv: Field,
     /// The name of every exact field the event has.
     has: Field,
     json: Field,
@@ -293,7 +293,7 @@ impl Fields {
     }
 }
 
-fn kv_term(name: &str, value: &str) -> String {
+pub(crate) fn kv_term(name: &str, value: &str) -> String {
     format!("{name}{SEP}{value}")
 }
 
@@ -535,6 +535,23 @@ mod tests {
         }
         all.sort_unstable_by_key(|(key, _)| std::cmp::Reverse(*key));
         assert_eq!(all.len(), 490);
+        let mut projected = Vec::new();
+        store
+            .indexed_batches(range, |batch| {
+                batch.values("host", |slot, value| {
+                    assert_eq!(value, "live");
+                    projected.push(batch.time_micros(slot));
+                })?;
+                Ok(true)
+            })
+            .unwrap();
+        projected.sort_unstable_by(|a, b| b.cmp(a));
+        assert_eq!(
+            projected,
+            all.iter().map(|((t, _), _)| *t).collect::<Vec<_>>()
+        );
+        let activity = store.activity(&Filter::All, range).unwrap();
+        assert_eq!(activity.hours.values().sum::<u64>(), 490);
         let size = MAX_PAGE as usize;
         assert_eq!(all[0].1.time, all[size].1.time);
 

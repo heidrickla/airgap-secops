@@ -50,9 +50,10 @@ export async function render(ctx) {
   $('.grid', el).insertAdjacentHTML('beforeend', card('Integrity', '<div id="integrity"></div>', { cls: 's12', right: '<button id="iverify">Verify now</button> <button class="ghost" id="ideep">Deep verify</button>' }));
   const safe = async (fn, box) => { try { await fn(); } catch (e) { $(box, el).innerHTML = errorBanner(e.message); } };
   const loadUsers = () => safe(() => users(el, ctx.me), '#users');
-  await Promise.all([loadUsers(), safe(() => connectors(el), '#conns'), safe(() => audit(el), '#audit')]);
-  await renderIntegrity($('#integrity', el), () => audit(el));
-  await Promise.all([loadUsers(), safe(() => connectors(el), '#conns'), safe(() => audit(el), '#audit'), geoStatus(el)]);
+  await Promise.all([
+    loadUsers(), safe(() => connectors(el), '#conns'), safe(() => audit(el), '#audit'),
+    geoStatus(el), renderIntegrity($('#integrity', el), () => audit(el)),
+  ]);
   wireGeo(el, () => audit(el));
 
   on(el, 'change', '[data-role]', async (e, s) => {

@@ -18,6 +18,12 @@ test('every page renders without console errors and fits a 390 px screen', { ski
         await visit(b, `${base}/index.html${hash}`, { width, height: 900 });
         const errs = b.errors.filter((e) => !(name === 'search-error' && /status of 400/.test(e)));
         assert.deepEqual(errs, [], `${name} at ${width}px`);
+        if (name === 'admin') {
+          const paths = await evalJs(b, "performance.getEntriesByType('resource').map(e => new URL(e.name).pathname)");
+          for (const path of ['/api/users', '/api/connectors', '/api/audit', '/api/geo/status', '/api/integrity']) {
+            assert.equal(paths.filter(p => p === path).length, 1, `one ${path} read per visit`);
+          }
+        }
         const text = await evalJs(b, 'document.querySelector("#view").innerText');
         assert.ok(text.length > 40 && !/^Loading/.test(text.trim()) && !/Something went wrong/.test(text), `${name} rendered: ${text.slice(0, 80)}`);
         assert.ok((await evalJs(b, 'document.documentElement.scrollWidth - innerWidth')) <= 0, `${name} scrolls sideways at ${width}px`);

@@ -35,6 +35,8 @@ Detach the ISOs and reboot.
 
 ## 4. airgap-secops (secops server)
 
+The systemd unit limits glibc to four allocation arenas for this service and sets the mmap threshold to 1 MiB. This reduces memory retained after indexing bursts and large queries. When upgrading an existing installation, apply the same `Environment` line from `secops/airgap-secops.service`, reload systemd and restart the service. A signed server and UI update leaves the systemd unit in place.
+
 Build with `cargo build --release -p secops-server`. Then run `secops/install.sh <binary> ui [config.toml]` as root from a checkout. It creates the `airgap-secops` system user, `/srv/airgap-secops` (data, `intel/inbox`, `sigma/inbox`), `/etc/airgap-secops`, copies the UI, `rules/` and `playbooks/` to `/usr/local/share/airgap-secops`, makes the integrity signing key once, and installs the sandboxed systemd unit. Start from `secops/config.toml` and put these in `/etc/airgap-secops`, readable by group `airgap-secops`:
 
 - the TLS chain and key (`web.cert`, `web.key`; without them a self-signed pair is made on first start);

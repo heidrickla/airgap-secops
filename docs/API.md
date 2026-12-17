@@ -66,6 +66,8 @@ Piped queries report `truncated` at the scan limit or when output rows exceed th
 | GET | `/api/entities/risk?limit=` | `[{"entity","score","findings":n}]`, highest first |
 | GET | `/api/entities/{kind}:{value}` | `{"entity","score","findings":[Finding],"first_seen","last_seen","incidents":[Incident],"alerts":[Alert],"intel":[Ioc],"timeline":{"per_hour":[{"t","count"}],"events":[Event]}}`; `per_hour` covers 24 hours, `events` the latest 25 |
 
+The entity timeline counts all matching retained events in the trailing 24 hours, including quiet hours with zero events. The latest 25 events are a separate sample. First and last activity use the full retention window.
+
 ## Detections
 
 | Method | Path | Body | Returns |
@@ -247,6 +249,8 @@ Responses are `application/taxii+json;version=2.1`.
 | DELETE | `/api/dashboards/{id}` | | 204 |
 
 ## Network
+
+The summary counts indexed connections, DNS and TLS records across the entire selected range, including `from` and excluding `to`. It reads the index in bounded batches. The chart uses UTC hours through two days and UTC days for longer ranges. Group names use the same lowercase form as indexed equality filters. If there are too many distinct groups to fit the query memory budget, the request returns a capacity error. Select a shorter range and retry.
 
 Network analysis over the sensor's `ndr.*` records, NetFlow and IPFIX (`ndr.flow`), imported Suricata (`suricata.*`) and Zeek (`zeek.*`) logs and endpoint connections (`edr.network`); field names are in `docs/DESIGN-XDR.md`. Ranges take the same forms as `/api/search`.
 

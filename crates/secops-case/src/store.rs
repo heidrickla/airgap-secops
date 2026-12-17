@@ -319,15 +319,39 @@ fn alerts_where(
     Ok(out)
 }
 
-pub fn list_alerts(conn: &Connection, filter: &AlertFilter, caller: &Caller) -> Result<Vec<Alert>> {
-    let mut clause = String::from(
-        "(NOT EXISTS (SELECT 1 FROM case_incidents i WHERE i.id = a.incident_id AND i.restricted = 1 \
-         AND ?1 = 0 AND IFNULL(i.assignee, '') <> ?2))",
-    );
-    let mut args = vec![
+// Apply visibility before counting or limiting a result.
+const VISIBLE: &str = "EXISTS (SELECT 1 FROM case_incidents i WHERE i.id = a.incident_id \
+    AND (i.restricted = 0 OR ?1 = 1 OR i.assignee = ?2))";
+const NETWORK: &str = "(a.rule_id LIKE 'ndr.%' OR a.rule_id LIKE 'ndr-%')";
+
+fn caller_args(caller: &Caller) -> Vec<Sql> {
+    vec![
         Sql::Integer(caller.is_admin as i64),
         Sql::Text(caller.username.clone()),
-    ];
+    ]
+}
+
+pub fn network_findings(conn: &Connection, caller: &Caller, limit: usize) -> Result<Vec<Alert>> {
+    alerts_where(
+        conn,
+        &format!("{VISIBLE} AND {NETWORK}"),
+        caller_args(caller),
+        Some(limit),
+    )
+}
+
+pub fn network_finding_count(conn: &Connection, caller: &Caller, range: TimeRange) -> Result<i64> {
+    let mut args = caller_args(caller);
+    args.extend([Sql::Integer(ts(range.from)), Sql::Integer(ts(range.to))]);
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT COUNT(*) FROM case_alerts a WHERE {VISIBLE} AND {NETWORK} AND a.time >= ?3 AND a.time < ?4"
+    ))?;
+    Ok(statement.query_row(params_from_iter(args), |row| row.get(0))?)
+}
+
+pub fn list_alerts(conn: &Connection, filter: &AlertFilter, caller: &Caller) -> Result<Vec<Alert>> {
+    let mut clause = String::from(VISIBLE);
+    let mut args = caller_args(caller);
     if let Some(s) = &filter.status {
         args.push(Sql::Text(s.clone()));
         clause.push_str(&format!(" AND status = ?{}", args.len()));

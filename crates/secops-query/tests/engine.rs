@@ -68,6 +68,105 @@ fn engine(retention: u32) -> (tempfile::TempDir, QueryEngineImpl, Vec<Event>) {
 }
 
 #[test]
+fn traffic_uses_all_matches_and_preserves_half_open_ranges_and_fallbacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(dir.path(), 10).unwrap());
+    let qe = QueryEngineImpl::new(store.clone()).with_max_scan(1);
+    let from = DAY0 + Duration::hours(23);
+    let range = TimeRange {
+        from,
+        to: from + Duration::hours(3),
+    };
+    let mut rows = Vec::new();
+    for (i, kind) in [
+        "ndr.conn",
+        "ndr.flow",
+        "zeek.conn",
+        "suricata.flow",
+        "ndr.dns",
+        "zeek.dns",
+        "suricata.dns",
+        "ndr.tls",
+        "zeek.ssl",
+        "suricata.tls",
+        "unrelated",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut e = Event::new("test", "test", "record");
+        e.kind = kind.to_string();
+        e.time = from + Duration::hours((i % 2) as i64);
+        e.src_ip = (i != 2).then(|| format!("192.0.2.{}", i % 2 + 1));
+        for (field, value) in [
+            ("network.bytes_out", "12"),
+            ("network.bytes_in", "8"),
+            ("network.transport", "tcp"),
+            ("dns.question.name", "Example.ORG"),
+            ("tls.client.server_name", "Site.EXAMPLE"),
+        ] {
+            e.fields.insert(field.into(), value.into());
+        }
+        if i % 2 == 0 {
+            e.fields.insert("network.protocol".into(), "HTTPS".into());
+        }
+        rows.push(e);
+    }
+    let mut outside = rows[0].clone();
+    outside.time = range.to;
+    rows.push(outside);
+    store.append(&rows).unwrap();
+    store.commit().unwrap();
+    let s = qe.traffic(range).unwrap();
+    assert_eq!(
+        (s.total.conns, s.total.bytes_out, s.total.bytes_in),
+        (4, 48, 32)
+    );
+    assert_eq!(s.talkers.len(), 2);
+    assert_eq!(s.talkers[0].0, "192.0.2.2");
+    assert_eq!(s.talkers[0].1.conns, 2);
+    assert_eq!(s.talkers[0].1.bytes(), 40);
+    assert_eq!(
+        s.protocols
+            .iter()
+            .map(|(p, t)| (p.as_str(), t.conns))
+            .collect::<Vec<_>>(),
+        [("https", 2), ("tcp", 2)]
+    );
+    assert_eq!(
+        s.chart.values().map(|t| t.bytes()).collect::<Vec<_>>(),
+        [40, 40, 0]
+    );
+    assert_eq!(s.dns.len(), 1);
+    assert_eq!((s.dns[0].0.as_str(), s.dns[0].1.conns), ("example.org", 3));
+    assert_eq!(s.tls.len(), 1);
+    assert_eq!((s.tls[0].0.as_str(), s.tls[0].1.conns), ("site.example", 3));
+    let mut late = rows[0].clone();
+    late.time = from + Duration::seconds(1);
+    late.fields.remove("network.bytes_in");
+    store.append(&[late]).unwrap();
+    assert_eq!(qe.traffic(range).unwrap().total, s.total);
+    store.commit().unwrap();
+    let updated = qe.traffic(range).unwrap();
+    assert_eq!(updated.total.conns, 5);
+    assert_eq!(updated.total.bytes(), 92);
+    let wide = qe
+        .traffic(TimeRange {
+            from: DAY0,
+            to: DAY0 + Duration::days(7),
+        })
+        .unwrap();
+    assert_eq!(
+        (wide.span_secs, wide.chart.len(), wide.total.conns),
+        (86400, 7, 6)
+    );
+    assert_eq!(
+        wide.chart.values().map(|v| v.bytes()).sum::<u64>(),
+        wide.total.bytes()
+    );
+}
+
+#[test]
 fn panels_match_independent_queries_without_sharing_row_edits() {
     let (_dir, engine, _) = engine(30);
     let qe = engine.with_max_scan(3500);

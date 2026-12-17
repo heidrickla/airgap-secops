@@ -20,6 +20,7 @@ mod lex;
 mod parse;
 #[cfg(test)]
 mod props;
+pub mod traffic;
 
 pub use ast::*;
 pub use eval::{GeoIpFn, cidr_contains, set_geoip};

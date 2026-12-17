@@ -19,7 +19,8 @@ pub use model::{
 };
 pub use store::{
     Attach, add_entry, add_note, attach_query, get_alert, get_incident, ingest_alert,
-    ingest_alert_keyed, init, list_alerts, list_incidents, update_incident,
+    ingest_alert_keyed, init, list_alerts, list_incidents, network_finding_count, network_findings,
+    update_incident,
 };
 pub use xdr::{GroupKey, alert_keys, incident_keys};
 

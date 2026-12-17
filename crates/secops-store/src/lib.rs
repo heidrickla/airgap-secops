@@ -9,9 +9,11 @@
 //! Appends become visible after [`Store::commit`]. Call it before dropping the
 //! store, or the last uncommitted appends are lost.
 
+mod columns;
 mod filter;
 mod index;
 
+pub use columns::IndexedBatch;
 pub use filter::{CmpOp, Filter, glob_match, tokenize};
 
 use index::{Candidates, Fields, micros};
@@ -45,6 +47,15 @@ pub enum StoreError {
     Json(#[from] serde_json::Error),
     #[error("{0} has an index with a different schema")]
     Schema(PathBuf),
+}
+
+/// Bounds over the entire requested range and counts for the trailing day.
+/// Hour keys are UTC hours since the Unix epoch, including empty buckets.
+#[derive(Default, Debug)]
+pub struct Activity {
+    pub first: Option<OffsetDateTime>,
+    pub last: Option<OffsetDateTime>,
+    pub hours: BTreeMap<i64, u64>,
 }
 
 /// Size of one day partition.
@@ -248,6 +259,67 @@ impl Store {
             }
         }
         Ok(total)
+    }
+
+    /// Scan the time column without sorting hits or applying the interactive
+    /// row limit. Only the boundary documents need decoding for their original
+    /// timestamps unless the filter itself needs a post-check.
+    pub fn activity(&self, filter: &Filter, range: TimeRange) -> Result<Activity, StoreError> {
+        const HOUR: i64 = 3_600_000_000;
+        let mut activity = Activity::default();
+        if range.from >= range.to {
+            return Ok(activity);
+        }
+        let start = micros(range.from).max(micros(range.to) - 24 * HOUR);
+        let end = micros(range.to);
+        for hour in start.div_euclid(HOUR)..=(end - 1).div_euclid(HOUR) {
+            activity.hours.insert(hour, 0);
+        }
+        let lowered = self.fields.lower(filter);
+        let query = lowered.within(self.time_query(range));
+        for day in self.days_in(range)? {
+            let Some(part) = self.partition(day, false)? else {
+                continue;
+            };
+            let searcher = part.reader.searcher();
+            let times = searcher
+                .segment_readers()
+                .iter()
+                .map(|s| s.fast_fields().i64("time"))
+                .collect::<tantivy::Result<Vec<_>>>()?;
+            let mut first = None;
+            let mut last = None;
+            Candidates::new(&searcher, &*query)?.unordered(|addr| {
+                if !lowered.exact && !filter.matches(&self.load(&searcher, addr)?) {
+                    return Ok(true);
+                }
+                let us = times[addr.segment_ord as usize]
+                    .first(addr.doc_id)
+                    .ok_or_else(|| std::io::Error::other("event has no indexed time"))?;
+                if us >= start {
+                    *activity.hours.entry(us.div_euclid(HOUR)).or_default() += 1;
+                }
+                // Newest-first searches order equal microseconds by decreasing
+                // document address. Earliest keeps the first such row, latest the last.
+                if first.is_none_or(|(t, _)| us <= t) {
+                    first = Some((us, addr));
+                }
+                if last.is_none_or(|(t, _)| us > t) {
+                    last = Some((us, addr));
+                }
+                Ok(true)
+            })?;
+            // Partitions are visited in increasing UTC day order.
+            if activity.first.is_none()
+                && let Some((_, addr)) = first
+            {
+                activity.first = Some(self.load(&searcher, addr)?.time);
+            }
+            if let Some((_, addr)) = last {
+                activity.last = Some(self.load(&searcher, addr)?.time);
+            }
+        }
+        Ok(activity)
     }
 
     /// One event by id. Tries the day the id's UUIDv7 timestamp names first,

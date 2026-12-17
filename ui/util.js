@@ -115,11 +115,15 @@ export function addFilter(query, field, value) {
 // Event ids as an OR query, so "show the events" works through the plain search page.
 export const eventsQuery = (ids) => (ids || []).slice(0, 20).map((i) => `id=${i}`).join(' OR ');
 
-// An entity "user:bob" as a search; addresses match source or destination.
+// Keep Search events in Entities and Incidents aligned with the timeline's
+// entity_query in secops-server/src/api/entities.rs.
 export function entityQuery(s) {
   const [kind, ...rest] = String(s).split(':');
   const value = rest.join(':');
-  const field = { ip: 'src_ip' }[kind] || kind;
-  const q = `${field}=${/^[\w.@\/-]+$/.test(value) ? value : JSON.stringify(value)}`;
-  return kind === 'ip' ? `${q} OR dst_ip=${value}` : q;
+  const term = /^[\w.-]+$/.test(value) ? value : JSON.stringify(value);
+  let fields = [kind];
+  if (kind === 'ip') fields = ['src_ip', 'dst_ip'];
+  if (kind === 'domain') fields = ['domain', 'dns.query', 'url.domain'];
+  if (kind === 'hash') fields = ['hash', 'file.sha256', 'file.md5'];
+  return fields.map(field => `${field}=${term}`).join(' OR ');
 }

@@ -76,8 +76,25 @@ impl Diff {
 
 impl Manifest {
     pub fn build(src: &dyn PartitionSource, day: Date) -> Result<Option<Manifest>> {
+        // The count is a sizing hint only. Late commits between the two reads
+        // must still enter the manifest without doubling a large allocation.
+        let n = usize::try_from(src.event_count(day)?.unwrap_or_default())
+            .map_err(|_| IntegrityError::Invalid(format!("too many events on {day}")))?;
         let mut entries = Vec::new();
+        entries.try_reserve_exact(n).map_err(|e| {
+            IntegrityError::Invalid(format!("cannot allocate manifest for {day}: {e}"))
+        })?;
+        let mut allocation_error = None;
         let found = src.documents(day, &mut |raw| {
+            if allocation_error.is_some() {
+                return;
+            }
+            if entries.len() == entries.capacity()
+                && let Err(e) = entries.try_reserve_exact(8192)
+            {
+                allocation_error = Some(e);
+                return;
+            }
             let digest = Sha256::digest(raw.as_bytes());
             let mut e = [0u8; 32];
             // A document without a readable id is keyed by its own hash.
@@ -88,6 +105,11 @@ impl Manifest {
             e[16..].copy_from_slice(&digest[..16]);
             entries.push(e);
         })?;
+        if let Some(e) = allocation_error {
+            return Err(IntegrityError::Invalid(format!(
+                "cannot grow manifest for {day}: {e}"
+            )));
+        }
         entries.sort_unstable();
         Ok(found.then_some(Manifest { entries }))
     }

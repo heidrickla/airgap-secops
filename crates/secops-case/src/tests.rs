@@ -742,6 +742,58 @@ fn incident_listing_filters_by_status_assignee_severity() {
 }
 
 #[test]
+fn network_totals_use_the_exact_window_and_apply_visibility_before_the_limit() {
+    let db = db();
+    for (i, rule) in [
+        "ndr.one",
+        "ndr-two",
+        "unrelated",
+        "ndr.private",
+        "ndr.after",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut a = alert(
+            "test",
+            Severity::Low,
+            &[(EntityKind::Host, &format!("host-{i}"))],
+        );
+        a.rule_id = rule.to_string();
+        a.time = T0 + Duration::seconds(i as i64);
+        let id = ingest_alert(&db, &a, a.time).unwrap().incident.incident.id;
+        if i >= 3 {
+            update_incident(
+                &db,
+                id,
+                &admin(),
+                &IncidentPatch {
+                    restricted: Some(true),
+                    assignee: Some("amy".into()),
+                    ..Default::default()
+                },
+                a.time,
+            )
+            .unwrap();
+        }
+    }
+    let range = TimeRange {
+        from: T0,
+        to: T0 + Duration::seconds(4),
+    };
+    let bob = Caller::new("bob", false);
+    assert_eq!(network_finding_count(&db, &bob, range).unwrap(), 2);
+    assert_eq!(network_finding_count(&db, &admin(), range).unwrap(), 3);
+    assert_eq!(
+        network_finding_count(&db, &Caller::new("amy", false), range).unwrap(),
+        3
+    );
+    let list = network_findings(&db, &bob, 1).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].rule_id, "ndr-two");
+}
+
+#[test]
 fn restricted_incidents_show_only_to_admins_and_the_assignee() {
     let c = db();
     let a = alert("secret", Severity::High, &[(EntityKind::Host, "h1")]);

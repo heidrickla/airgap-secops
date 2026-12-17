@@ -8,7 +8,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use secops_case::{AlertFilter, Caller};
-use secops_core::{Entity, EntityKind, QueryEngine, TimeRange};
+use secops_core::{Entity, EntityKind, TimeRange};
 use secops_intel::IocType;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -111,37 +111,33 @@ fn entity_page(app: &App, ent: &Entity, caller: &Caller) -> ApiResult<Value> {
         from: now - Duration::days(i64::from(app.cfg.retention_days)),
         to: now,
     };
-    let span = app.query.run(
-        &format!("{q} | stats count, earliest(_time) as first_seen, latest(_time) as last_seen"),
-        retained,
-        1,
-    )?;
-    let row = span.rows.first();
-    let cell = |k: &str| row.and_then(|r| r.get(k)).cloned().unwrap_or(Value::Null);
-    let mut first_seen = cell("first_seen");
-    let last_seen = cell("last_seen");
-    // Risk findings can be older than any event still kept.
-    if let Some(oldest) = detail.findings.iter().map(|f| f.time).min() {
-        let oldest = crate::util::rfc3339(oldest);
-        if first_seen.as_str().is_none_or(|f| oldest.as_str() < f) {
-            first_seen = Value::String(oldest);
-        }
-    }
-    let day = TimeRange {
-        from: now - Duration::hours(24),
-        to: now,
-    };
-    let chart = app
-        .query
-        .run(&format!("{q} | timechart span=1h count"), day, 100)?;
-    let per_hour: Vec<Value> = chart
-        .rows
+    let filter = secops_query::parse(&q)?.filter();
+    let activity = app
+        .store
+        .activity(&filter, retained)
+        .map_err(anyhow::Error::from)?;
+    // Compare instants, not RFC 3339 strings with potentially different offsets.
+    let first_seen = detail
+        .findings
         .iter()
-        .map(|r| json!({"t": r.get("_time"), "count": r.get("count").cloned().unwrap_or(json!(0))}))
+        .map(|f| f.time)
+        .chain(activity.first)
+        .min()
+        .map(crate::util::rfc3339);
+    let last_seen = activity.last.map(crate::util::rfc3339);
+    let per_hour: Vec<Value> = activity
+        .hours
+        .iter()
+        .map(|(hour, count)| {
+            let t = OffsetDateTime::from_unix_timestamp(hour * 3600)
+                .ok()
+                .map(crate::util::rfc3339);
+            json!({"t": t, "count": count})
+        })
         .collect();
     let events = app
         .store
-        .search(&secops_query::parse(&q)?.filter(), retained, 25)
+        .search(&filter, retained, 25)
         .map_err(anyhow::Error::from)?;
     Ok(json!({
         "entity": ent.to_string(),

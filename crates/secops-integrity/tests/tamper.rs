@@ -40,6 +40,36 @@ const D1: Date = date!(2026 - 12 - 01);
 const D2: Date = date!(2026 - 12 - 09);
 const NOW: OffsetDateTime = datetime!(2026-12-10 12:00 UTC);
 
+#[test]
+fn manifest_uses_the_read_even_when_the_count_changed() {
+    struct DelayedCount(u64);
+    impl PartitionSource for DelayedCount {
+        fn days(&self) -> secops_integrity::Result<Vec<Date>> {
+            Ok(vec![D1])
+        }
+        fn event_count(&self, _: Date) -> secops_integrity::Result<Option<u64>> {
+            Ok(Some(self.0))
+        }
+        fn documents(
+            &self,
+            _: Date,
+            visit: &mut dyn FnMut(&str),
+        ) -> secops_integrity::Result<bool> {
+            visit(&event(1));
+            visit(&event(2));
+            Ok(true)
+        }
+    }
+    let build = |n| Manifest::build(&DelayedCount(n), D1);
+    let exact = build(2).unwrap().unwrap();
+    for stale in [0, 1, 3] {
+        let read = build(stale).unwrap().unwrap();
+        assert_eq!(read.len(), 2);
+        assert_eq!(read.digest(), exact.digest());
+    }
+    assert!(build(u64::MAX).is_err());
+}
+
 struct Fx {
     _dir: tempfile::TempDir,
     conn: Connection,

@@ -8,6 +8,8 @@ User=airgap-secops
 Group=airgap-secops
 ExecStart=/usr/local/bin/airgap-secops --config /etc/airgap-secops/config.toml
 WorkingDirectory=/srv/airgap-secops
+# Reuse arenas across indexing threads. Return large scan buffers to the OS.
+Environment=MALLOC_ARENA_MAX=4 MALLOC_MMAP_THRESHOLD_=1048576
 Restart=on-failure
 RestartSec=5
 # Low ports for syslog and HTTPS without running as root.
