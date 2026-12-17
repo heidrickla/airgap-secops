@@ -242,7 +242,7 @@ const SHIPPED: &[Shipped] = &[
         auth: "none",
         tags: &[],
         severity: "medium",
-        max_bytes: 32 * MIB,
+        max_bytes: 64 * MIB,
     },
     Shipped {
         name: "mitre-attack",
@@ -875,6 +875,9 @@ mod tests {
             "Spamhaus asks for at most hourly"
         );
         assert!(s.due_subscriptions(now()).unwrap().is_empty());
+        let circl = s.subscription("circl-osint").unwrap().unwrap();
+        assert!(circl.max_bytes >= 49_279_301, "largest CIRCL event");
+        assert!(circl.max_bytes <= 64 * MIB);
         for name in [
             "urlhaus",
             "threatfox",

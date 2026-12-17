@@ -108,8 +108,10 @@ impl Request<'_> {
             .get(CONTENT_LENGTH)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok());
-        if declared.is_some_and(|n| n > max) {
-            return Err(too_big(max));
+        if let Some(size) = declared.filter(|&n| n > max) {
+            return Err(IntelError::Invalid(format!(
+                "the download declares {size} bytes, above the cap of {max} bytes"
+            )));
         }
         let mut body = Vec::new();
         let mut resp = resp;
@@ -668,7 +670,8 @@ mod tests {
         .unwrap();
         let r = s.run_feed("big", &opts, now()).unwrap();
         assert_eq!(r.status, "error");
-        assert!(r.error.unwrap().contains("cap"));
+        let msg = r.error.unwrap();
+        assert!(msg.contains("4096 bytes") && msg.contains("cap of 1024 bytes"));
 
         add(&s, "keyed", &format!("{}/keyed", srv.base), "list");
         let r = s.run_feed("keyed", &opts, now()).unwrap();
@@ -858,6 +861,52 @@ mod tests {
         let f = s.subscription("peer").unwrap().unwrap();
         assert_eq!(f.cursor.as_deref(), Some("2026-12-01T00:00:02Z"));
         assert!(s.find(IocType::Ip, "192.0.2.30").unwrap().is_some());
+    }
+
+    #[test]
+    fn misp_size_failure_retries_only_the_unfinished_event() {
+        let srv = serve(|r| match r.path.as_str() {
+            "/feed/manifest.json" => Resp::ok(
+                r#"{"00000000-0000-0000-0000-000000000001":{"timestamp":1},
+                    "00000000-0000-0000-0000-000000000002":{"timestamp":2}}"#,
+            )
+            .with("etag", "\"v1\""),
+            "/feed/00000000-0000-0000-0000-000000000001.json" => Resp::ok(
+                r#"{"Event":{"uuid":"00000000-0000-0000-0000-000000000001","info":"first"}}"#,
+            ),
+            "/feed/00000000-0000-0000-0000-000000000002.json" => {
+                Resp::ok(include_str!("../tests/data/misp-event.json"))
+            }
+            _ => Resp::status(404),
+        });
+        let store = IocStore::in_memory().unwrap();
+        add(&store, "misp", &format!("{}/feed/", srv.base), "misp-feed");
+        let run = |cap| {
+            store
+                .update_subscription(
+                    "misp",
+                    &FeedSpec {
+                        max_bytes: Some(cap),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            store
+                .run_feed("misp", &FetchOptions::default(), now())
+                .unwrap()
+        };
+        let failed = run(1024);
+        assert_eq!(failed.status, "error");
+        assert!(failed.error.unwrap().contains("cap"));
+        assert!(store.subscription("misp").unwrap().unwrap().etag.is_none());
+        let retried = run(4096);
+        assert_eq!((retried.status.as_str(), retried.added), ("ok", 3));
+        let feed = store.subscription("misp").unwrap().unwrap();
+        assert_eq!(feed.etag.as_deref(), Some("\"v1\""));
+        assert!(feed.last_error.is_none());
+        let log = srv.log.lock().unwrap();
+        assert_eq!(log.iter().filter(|p| p.ends_with("0001.json")).count(), 1);
+        assert_eq!(log.iter().filter(|p| p.ends_with("0002.json")).count(), 2);
     }
 
     #[test]
