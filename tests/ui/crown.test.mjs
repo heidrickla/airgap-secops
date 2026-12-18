@@ -65,3 +65,16 @@ test('renderCrown appends to the grid, and an older server without the route sho
   await renderCrown(broken, { get: async () => { throw Object.assign(new Error('the database is locked'), { status: 500 }); } });
   assert.match(broken.html, /banner error.*database is locked/s);
 });
+
+test('unused high-value integrations stay available without flagging first-run problems', () => {
+  const d = crownSources(Date.now());
+  d.connectors = [];
+  for (const s of d.sources) { s.state = 'waiting'; s.last_seen = null; }
+  assert.match(crownHTML(d), /<details.*Optional integrations/);
+  d.sources[0].state = 'silent';
+  assert.doesNotMatch(crownHTML(d), /<details/);
+  assert.match(crownHTML(d), /Crown-jewel source silent/);
+  d.sources[0].state = 'waiting';
+  d.connectors = [{ enabled: true, name: 'active' }];
+  assert.doesNotMatch(crownHTML(d), /<details/);
+});

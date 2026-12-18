@@ -3172,6 +3172,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rpassword"
+version = "7.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2da316a15f47e3d053de9cb2c439650bd8fa4aaeb9365f2e5f27f492ff73c196"
+dependencies = [
+ "libc",
+ "rtoolbox",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "rsa"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3199,6 +3210,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
 dependencies = [
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rtoolbox"
+version = "0.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a1efe12a1469752d0e6ff5ebec0b6ef4924cc5c4c71046b0ec730040535819d"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3360,7 +3381,7 @@ dependencies = [
 
 [[package]]
 name = "secops-agent"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3394,7 +3415,7 @@ dependencies = [
 
 [[package]]
 name = "secops-analyst"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "rand 0.9.5",
  "regex",
@@ -3414,7 +3435,7 @@ dependencies = [
 
 [[package]]
 name = "secops-case"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "rusqlite",
  "secops-core",
@@ -3427,7 +3448,7 @@ dependencies = [
 
 [[package]]
 name = "secops-contain"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "hex",
  "ipnet",
@@ -3447,7 +3468,7 @@ dependencies = [
 
 [[package]]
 name = "secops-core"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -3461,7 +3482,7 @@ dependencies = [
 
 [[package]]
 name = "secops-crown"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "rusqlite",
  "secops-core",
@@ -3478,7 +3499,7 @@ dependencies = [
 
 [[package]]
 name = "secops-deceive"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -3494,7 +3515,7 @@ dependencies = [
 
 [[package]]
 name = "secops-detect"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "ipnet",
  "proptest",
@@ -3512,7 +3533,7 @@ dependencies = [
 
 [[package]]
 name = "secops-edr"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "hex",
  "rand 0.9.5",
@@ -3532,14 +3553,14 @@ dependencies = [
 
 [[package]]
 name = "secops-emulate"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "secops-filter"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "regex",
  "rusqlite",
@@ -3557,7 +3578,7 @@ dependencies = [
 
 [[package]]
 name = "secops-geo"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "ipnet",
@@ -3578,7 +3599,7 @@ dependencies = [
 
 [[package]]
 name = "secops-hunt"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "regex",
  "serde",
@@ -3587,7 +3608,7 @@ dependencies = [
 
 [[package]]
 name = "secops-ingest"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "axum",
  "flate2",
@@ -3612,7 +3633,7 @@ dependencies = [
 
 [[package]]
 name = "secops-integrity"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -3632,7 +3653,7 @@ dependencies = [
 
 [[package]]
 name = "secops-intel"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "csv",
@@ -3659,7 +3680,7 @@ dependencies = [
 
 [[package]]
 name = "secops-ndr"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3690,7 +3711,7 @@ dependencies = [
 
 [[package]]
 name = "secops-notify"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "hex",
  "lettre",
@@ -3709,7 +3730,7 @@ dependencies = [
 
 [[package]]
 name = "secops-playbook"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "reqwest",
  "rhai",
@@ -3725,7 +3746,7 @@ dependencies = [
 
 [[package]]
 name = "secops-query"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "regex",
@@ -3740,7 +3761,7 @@ dependencies = [
 
 [[package]]
 name = "secops-server"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -3752,9 +3773,12 @@ dependencies = [
  "futures-util",
  "hex",
  "http-body-util",
+ "libc",
+ "proptest",
  "rand 0.9.5",
  "rcgen",
  "reqwest",
+ "rpassword",
  "rusqlite",
  "rustls",
  "secops-agent",
@@ -3791,16 +3815,19 @@ dependencies = [
  "time",
  "tokio",
  "toml",
+ "toml_edit",
  "tower",
  "tower-http",
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "x509-parser",
+ "zeroize",
 ]
 
 [[package]]
 name = "secops-sigma"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -3821,7 +3848,7 @@ dependencies = [
 
 [[package]]
 name = "secops-store"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "regex",
@@ -3837,7 +3864,7 @@ dependencies = [
 
 [[package]]
 name = "secops-update"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3861,7 +3888,7 @@ dependencies = [
 
 [[package]]
 name = "secops-validate"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "ipnet",
  "rusqlite",
@@ -3878,7 +3905,7 @@ dependencies = [
 
 [[package]]
 name = "secops-winlog"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "roxmltree",
  "secops-core",
@@ -4673,6 +4700,7 @@ dependencies = [
  "indexmap",
  "toml_datetime 1.1.3+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.5",
 ]
 

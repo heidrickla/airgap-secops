@@ -90,7 +90,7 @@ fn sha(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
-fn valid_username(name: &str) -> bool {
+pub fn valid_username(name: &str) -> bool {
     (1..=64).contains(&name.len())
         && name
             .chars()

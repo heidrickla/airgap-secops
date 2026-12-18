@@ -1,6 +1,6 @@
 # Screenshots
 
-Every page and view of the UI, taken against the mock server (`tests/ui/mock-server.mjs`) at 1400 px in the dark theme. All data is mock data. Retake them with `node tests/ui/shots.mjs docs/shots`.
+The first-run Sources screenshot shows a disposable Ubuntu installation with one local test event. The other views use sample data from the mock server (`tests/ui/mock-server.mjs`). Retake the sample views with `node tests/ui/shots.mjs docs/shots`.
 
 ## Sign-in
 
@@ -324,7 +324,11 @@ A dashboard:
 
 ## Sources
 
-Listeners, Graylog pull, sources and retention:
+On a standalone server, the Sources page helps you send and find your first message. To reproduce this view, follow [the setup guide](SETUP.md), send the test event and return to Sources.
+
+![The Sources page showing one event from the local test command](shots/setup-sources.png)
+
+With Graylog configured, the same page shows the pull status alongside listeners and retention.
 
 ![Listeners, Graylog pull, sources and retention](shots/sources.png)
 

@@ -402,6 +402,7 @@ impl App {
             .iter()
             .map(|l| ListenerInfo {
                 proto: l.stats.name.to_owned(),
+                address: l.local_addr.ip(),
                 port: l.local_addr.port(),
                 stats: l.stats.clone(),
             })
@@ -409,6 +410,7 @@ impl App {
         if let Some(n) = &netflow {
             infos.push(ListenerInfo {
                 proto: n.stats.name.to_owned(),
+                address: n.local_addr.ip(),
                 port: n.local_addr.port(),
                 stats: n.stats.clone(),
             });
@@ -416,6 +418,7 @@ impl App {
         if ingest_token.is_some() {
             infos.push(ListenerInfo {
                 proto: "http".into(),
+                address: cfg.web.bind.ip(),
                 port: cfg.web.bind.port(),
                 stats: http_stats.clone(),
             });

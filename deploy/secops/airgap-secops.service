@@ -1,5 +1,6 @@
 [Unit]
 Description=airgap-secops security operations platform
+ConditionPathExists=/etc/airgap-secops/config.toml
 After=network-online.target
 Wants=network-online.target
 

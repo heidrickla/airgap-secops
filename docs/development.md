@@ -24,6 +24,24 @@ The toolchain is Rust 1.100.1 with the 2024 edition, pinned in `rust-toolchain.t
 
 The `airgap-sensor` binary is built from `secops-ndr`, and `airgap-update` and `airgap-bundle` from `secops-update` with its `helper` feature. The web UI is static files in `ui/` with no build step.
 
+## Build the Linux packages
+
+Build from the root of a clean Git checkout. The Debian packager uses `git ls-files` to include only versioned UI, rules and playbooks. It needs binutils and dpkg. Build the portable server using cargo-zigbuild and Zig.
+
+```bash
+CARGO_PROFILE_RELEASE_STRIP=symbols cargo zigbuild --locked --release -p secops-server --target x86_64-unknown-linux-gnu.2.35
+bash packaging/debian.sh target/x86_64-unknown-linux-gnu/release/airgap-secops dist
+```
+
+To build the Arch package, bring the Debian package, its adjacent checksum and the packaging script to an Arch environment with base-devel. Run as an ordinary user.
+
+```bash
+bash packaging/arch.sh dist/airgap-secops_0.2.0-1_amd64.deb dist
+(cd dist && sha256sum -c ./*.sha256)
+```
+
+The Arch build checks the Debian package and reuses its server, service and static files. Both installers leave setup to the person at the terminal. Before distribution, follow [SETUP.md](SETUP.md) on clean hosts. Cancel once and check there is no configuration. Then finish setup, sign in, send the Sources test event, look it up in Search, reboot and run `sudo airgap-secops setup --check`. Repeat setup and verify the certificate, integrity key, settings and event survive.
+
 ## Gates
 
 These four commands are the gates in `gates.toml`:

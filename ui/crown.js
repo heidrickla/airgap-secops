@@ -36,6 +36,8 @@ export function crownHTML(d) {
   const banner = silent.length
     ? `<div class="banner error s12"><div><b>Crown-jewel source silent</b><span>${esc(silent.map((s) => s.label).join(', '))}: nothing for longer than expected. Every rule for ${silent.length === 1 ? 'it' : 'them'} is blind until it is back.</span></div></div>`
     : '';
+  const unused = !d.sources.some(s => s.last_seen || s.state === 'silent' || s.state === 'ok')
+    && !d.connectors.some(c => c.enabled);
   const sources = card('Crown-jewel sources', tableHTML({
     head: ['Source', 'State', 'Last event', 'Expected every', 'Events 24h', ''],
     empty: 'No crown-jewel sources are defined.',
@@ -63,6 +65,8 @@ export function crownHTML(d) {
       ]),
     }), { cls: 's12' })
     : '';
+  if (unused) return `<details class="s12 optional-sources"><summary>Optional integrations for high-value systems</summary>
+    <p class="dim">These sources help monitor critical services. Configure only the ones you use.</p>${sources}${connectors}</details>`;
   return banner + sources + connectors;
 }
 

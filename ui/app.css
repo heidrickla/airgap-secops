@@ -70,6 +70,14 @@ svg.chart .col:hover{opacity:1}
 .fields-side .val{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;padding:3px 6px;margin-top:3px;font:var(--fs-sm) var(--mono);background:transparent;border-color:transparent;border-radius:var(--r-xs);box-shadow:none}
 .fields-side .val span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 pre.json{margin:0;padding:10px;background:var(--sunken);border:1px solid var(--line);border-radius:var(--r-md);font:var(--fs-sm) var(--mono);overflow:auto;max-height:340px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--code)}
+.optional-sources summary{padding:var(--sp-3);cursor:pointer;color:var(--cyan)}
+.optional-sources .card{margin-top:var(--sp-3)}
+#source-start p{margin:var(--sp-3) 0}
+#source-start pre.json,#source-start pre.json code{white-space:pre-wrap;overflow-wrap:normal;word-break:normal;line-height:1.55}
+#source-start pre.json code{color:var(--code)}
+#source-start [role=status]:not(:empty){display:block;margin-top:var(--sp-2)}
+@media (max-width:1100px){.new-source #source-start{order:-1}}
+@media (min-width:365px) and (max-width:620px){.source-grid>.stat{grid-column:span 6}}
 tr.detail>td{background:var(--sunken)}
 .results td{max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 

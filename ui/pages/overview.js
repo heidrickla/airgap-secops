@@ -26,7 +26,9 @@ function draw(el, d) {
     empty: 'No entity has risk yet.',
     rows: d.top_entities.map((e) => [`<a class="ent" href="${entityHref(e.entity)}">${esc(e.entity)}</a>`, { h: `<span class="score">${fmtNum(e.score)}</span>`, c: 'n' }]),
   });
-  el.innerHTML = pageTitle('Overview', `${d.storage.days} days, ${fmtNum(d.storage.events)} events, ${fmtBytes(d.storage.bytes)} stored`)
+  const firstRun = !d.storage.events && !d.ingest.by_source.length;
+  el.innerHTML = pageTitle('Overview', `${d.storage.days} days, ${fmtNum(d.storage.events)} events, ${fmtBytes(d.storage.bytes)} stored`,
+    firstRun ? '<a class="btn primary" href="#/sources">Connect your first log source</a>' : '')
     + `<div class="grid">
       ${statCard('Open incidents', open, '', 'across all severities', 's3', `<div class="bar thin"><b class="${sev.critical ? 'f-bad' : 'f-ok'}" style="width:${Math.min(100, open * 10)}%"></b></div>`)}
       ${statCard('Overdue', d.incidents.overdue, '', 'past their SLA due time', 's3', `<div class="bar thin"><b class="${d.incidents.overdue ? 'f-bad' : 'f-ok'}" style="width:${d.incidents.overdue ? 100 : 0}%"></b></div>`)}

@@ -20,25 +20,17 @@ One server binary (`airgap-secops`) takes logs over syslog, GELF, HTTP or a Gray
 
 [docs/FEATURES.md](docs/FEATURES.md) describes each area.
 
-## Requirements
-
-- Rust 1.100.1 (edition 2024) to build; `rust-toolchain.toml` pins it.
-- A C compiler. SQLite, zstd and ring build from source; no system libraries are needed.
-- Linux on x86_64 to run the server. The deploy scripts assume Arch Linux with UEFI.
-- Graylog is optional; without `[graylog]` the server reads only its own syslog, GELF and HTTP listeners.
-- Node 24 and Chrome or Chromium for the UI tests; the UI has no build step.
-
 ## Install
 
+Start with one x86-64 Linux server running systemd. Follow the [three-step setup guide](docs/SETUP.md) to install the Arch Linux or Debian/Ubuntu package, then run
+
 ```bash
-cargo build --release -p secops-server
-sudo deploy/secops/install.sh target/release/airgap-secops ui deploy/secops/config.toml
-sudo -u airgap-secops airgap-secops --config /etc/airgap-secops/config.toml user add admin admin --password-file ./admin.pass
+sudo airgap-secops setup
 ```
 
-The script creates the `airgap-secops` user, `/srv/airgap-secops` and `/etc/airgap-secops`, copies the UI, `rules/` and `playbooks/`, makes the integrity signing key and starts the sandboxed systemd unit. Edit `deploy/secops/config.toml` first: set `web.cert` and `web.key`, or remove both for a self-signed pair, and remove `[graylog]` if you have no Graylog server.
+Choose your browser address, a local administrator and how long to keep events. Setup can make the HTTPS certificate, creates the folders and service account, and checks the running console. Sign in at the URL it prints. Open Sources to send and find a test event. Logs stay local by default. Graylog is optional.
 
-Agents, sensors, Graylog, hardened Arch images and patching are in [deploy/README.md](deploy/README.md).
+To build from a checkout, follow [Building from source](docs/SETUP.md#building-from-source). See [development](docs/development.md) for tests and [appliance deployment](deploy/README.md) for agents, sensors, Graylog, hardened Arch images and patching.
 
 To look at the UI without installing, run `node tests/ui/mock-server.mjs` and open http://127.0.0.1:8099 (admin, analyst or viewer, password `mock`).
 
@@ -102,6 +94,7 @@ sshd action=login_failure earliest=-24h | stats count, dc(user) as users by src_
 
 | File | Holds |
 |---|---|
+| [docs/SETUP.md](docs/SETUP.md) | First sign-in, HTTPS, log inputs, upgrades and password recovery |
 | [docs/FEATURES.md](docs/FEATURES.md) | Each feature area in detail |
 | [docs/DESIGN.md](docs/DESIGN.md) | Architecture, every crate and its contract, the data flow |
 | [docs/API.md](docs/API.md) | The HTTP API, route by route |

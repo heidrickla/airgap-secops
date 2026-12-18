@@ -148,6 +148,7 @@ impl IngestStats {
 /// A running listener as the Sources page names it.
 pub struct ListenerInfo {
     pub proto: String,
+    pub address: std::net::IpAddr,
     pub port: u16,
     pub stats: Arc<ListenerStats>,
 }
@@ -173,6 +174,7 @@ pub struct Sources {
 #[derive(Debug, Serialize)]
 pub struct ListenerRow {
     pub proto: String,
+    pub address: std::net::IpAddr,
     pub port: u16,
     pub events_1h: u64,
     pub errors_1h: u64,
@@ -237,6 +239,7 @@ impl Sources {
                 let (bev, ber) = base.get(i).copied().unwrap_or((0, 0));
                 ListenerRow {
                     proto: l.proto.clone(),
+                    address: l.address,
                     port: l.port,
                     events_1h: ev.saturating_sub(bev),
                     errors_1h: er.saturating_sub(ber),
@@ -287,6 +290,7 @@ mod tests {
         let src = Sources::new(
             vec![ListenerInfo {
                 proto: "syslog-udp".into(),
+                address: std::net::Ipv4Addr::LOCALHOST.into(),
                 port: 514,
                 stats: stats.clone(),
             }],
@@ -297,6 +301,7 @@ mod tests {
         }
         stats.error();
         let rows = src.listener_rows(OffsetDateTime::now_utc());
+        assert!(rows[0].address.is_loopback());
         assert_eq!(rows[0].events_1h, 5);
         assert_eq!(rows[0].errors_1h, 1);
     }

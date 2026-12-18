@@ -1,5 +1,7 @@
 //! `airgap-secops --config <path>` runs the server. `user add` and `user passwd`
-//! create the first admin on the box; passwords come from a file, never argv.
+//! manage local accounts. Setup sends passwords over a pipe and keeps them out of argv.
+
+mod setup;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
@@ -8,6 +10,7 @@ use secops_server::{App, Config, db, router, tls};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 #[derive(Parser)]
 #[command(
@@ -25,6 +28,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Set up a single server, or check an existing installation.
+    Setup(setup::Options),
     /// Local users.
     User {
         #[command(subcommand)]
@@ -51,10 +56,15 @@ enum Command {
 
 #[derive(Subcommand)]
 enum UserAction {
+    /// List administrator names without changing the database.
+    Admins,
     /// Creates a user: `user add <name> <viewer|analyst|admin> --password-file <file>`.
     Add {
         name: String,
         role: String,
+        /// Refuse to create a second administrator during first-run setup.
+        #[arg(long, hide = true)]
+        first_admin: bool,
         /// A file holding the password; `-` reads it from standard input.
         #[arg(long)]
         password_file: PathBuf,
@@ -62,45 +72,107 @@ enum UserAction {
     /// Sets a user's password and ends their sessions.
     Passwd {
         name: String,
+        #[arg(long, hide = true)]
+        admin_only: bool,
         #[arg(long)]
         password_file: PathBuf,
     },
 }
 
-fn read_password(path: &Path) -> anyhow::Result<String> {
-    let raw = if path == Path::new("-") {
-        let mut s = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)?;
-        s
+fn read_password(path: &Path) -> anyhow::Result<Zeroizing<String>> {
+    let mut raw = Zeroizing::new(String::new());
+    if path == Path::new("-") {
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut raw)?;
     } else {
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?
-    };
+        let mut file =
+            std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
+        std::io::Read::read_to_string(&mut file, &mut raw)?;
+    }
     // Only the line ending goes; spaces inside a passphrase are kept.
-    Ok(raw.trim_end_matches(['\r', '\n']).to_owned())
+    let len = raw.trim_end_matches(['\r', '\n']).len();
+    raw.truncate(len);
+    Ok(raw)
 }
 
 fn user_command(cfg: &Config, action: UserAction) -> anyhow::Result<()> {
+    let path = cfg.data_dir.join("soc.db");
+    if matches!(action, UserAction::Admins) {
+        if path.try_exists()? {
+            let db = rusqlite::Connection::open_with_flags(
+                path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )?;
+            // A first run interrupted before db::init can leave an empty SQLite file.
+            if !db.table_exists(None, "users")? {
+                anyhow::ensure!(
+                    db.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r
+                        .get::<_, i64>(0))?
+                        == 0,
+                    "The existing database has no users table. Restore it before continuing."
+                );
+                return Ok(());
+            }
+            for user in auth::list_users(&db)? {
+                if user.role == Role::Admin {
+                    anyhow::ensure!(
+                        auth::valid_username(&user.username),
+                        "invalid administrator name"
+                    );
+                    println!("{}", user.username);
+                }
+            }
+        }
+        return Ok(());
+    }
+    // Read the pipe before acquiring a database write lock.
+    let password = match &action {
+        UserAction::Add { password_file, .. } | UserAction::Passwd { password_file, .. } => {
+            read_password(password_file)?
+        }
+        UserAction::Admins => unreachable!(),
+    };
     std::fs::create_dir_all(&cfg.data_dir)?;
-    let conn = db::open(&cfg.data_dir.join("soc.db"))?;
-    db::init(&conn)?;
+    let mut db = db::open(&path)?;
+    db::init(&db)?;
+    let conn = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     match action {
+        UserAction::Admins => unreachable!(),
         UserAction::Add {
             name,
             role,
-            password_file,
+            first_admin,
+            ..
         } => {
             let role = Role::parse(&role)
                 .ok_or_else(|| anyhow::anyhow!("role must be viewer, analyst or admin"))?;
-            auth::create_user(&conn, &name, &read_password(&password_file)?, role)?;
+            if first_admin {
+                anyhow::ensure!(
+                    role == Role::Admin
+                        && !auth::list_users(&conn)?
+                            .iter()
+                            .any(|u| u.role == Role::Admin),
+                    "an administrator already exists"
+                );
+            }
+            auth::create_user(&conn, &name, &password, role)?;
             secops_server::audit::record(&conn, "cli", "user.create", &name, role.as_str())?;
+            conn.commit()?;
             println!("created {name} ({})", role.as_str());
         }
         UserAction::Passwd {
-            name,
-            password_file,
+            name, admin_only, ..
         } => {
-            auth::set_password(&conn, &name, &read_password(&password_file)?)?;
+            if admin_only {
+                anyhow::ensure!(
+                    auth::list_users(&conn)?
+                        .iter()
+                        .any(|u| u.username == name && u.role == Role::Admin),
+                    "Choose an existing administrator."
+                );
+            }
+            auth::set_password(&conn, &name, &password)?;
             secops_server::audit::record(&conn, "cli", "user.password", &name, "")?;
+            conn.commit()?;
             println!("password changed for {name}; their sessions ended");
         }
     }
@@ -166,9 +238,18 @@ fn main() -> anyhow::Result<()> {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let cli = Cli::parse();
+    if let Some(Command::Setup(options)) = cli.command {
+        return setup::run(&cli.config, options);
+    }
     let cfg = Config::load(&cli.config)?;
     match cli.command {
-        Some(Command::User { action }) => user_command(&cfg, action),
+        Some(Command::Setup(_)) => unreachable!(),
+        Some(Command::User { action }) => {
+            // Match the service's UMask for the database and WAL on first creation.
+            // SAFETY: umask only sets the creation mask for this short-lived CLI process.
+            unsafe { libc::umask(0o027) };
+            user_command(&cfg, action)
+        }
         Some(Command::Verify {
             deep,
             json,

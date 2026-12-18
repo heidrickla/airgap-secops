@@ -1,5 +1,7 @@
 # Deploying airgap-secops
 
+For a single server, use [Install Airgap SecOps](../docs/SETUP.md). The optional appliance procedure below repartitions its target disk and installs a new operating system. Use it only on a machine you intend to erase.
+
 The appliances are hardened Arch Linux VMs: the airgap-secops server (`secops.example`, role `soc`) keeps 30 days of events; the Graylog server (`graylog.example`) keeps 90 days; sensors watch a mirror port. Every Arch host ships its journal to Graylog, and airgap-secops pulls from Graylog as well as taking syslog, GELF and HTTP directly. Endpoint agents run on the Linux and Windows hosts. The examples use documentation addresses (192.0.2.0/24).
 
 ## 1. Install hardened Arch (each appliance)
@@ -37,13 +39,9 @@ Detach the ISOs and reboot.
 
 The systemd unit limits glibc to four allocation arenas for this service and sets the mmap threshold to 1 MiB. This reduces memory retained after indexing bursts and large queries. When upgrading an existing installation, apply the same `Environment` line from `secops/airgap-secops.service`, reload systemd and restart the service. A signed server and UI update leaves the systemd unit in place.
 
-Build with `cargo build --release -p secops-server`. Then run `secops/install.sh <binary> ui [config.toml]` as root from a checkout. It creates the `airgap-secops` system user, `/srv/airgap-secops` (data, `intel/inbox`, `sigma/inbox`), `/etc/airgap-secops`, copies the UI, `rules/` and `playbooks/` to `/usr/local/share/airgap-secops`, makes the integrity signing key once, and installs the sandboxed systemd unit. Start from `secops/config.toml` and put these in `/etc/airgap-secops`, readable by group `airgap-secops`:
+For the usual installation, follow [the setup guide](../docs/SETUP.md). After setup you can add Graylog and integrations to the generated configuration in `/etc/airgap-secops/config.toml`.
 
-- the TLS chain and key (`web.cert`, `web.key`; without them a self-signed pair is made on first start);
-- `graylog.token`, the token from step 2;
-- `ingest.token`, for HTTP ingest and the sensors.
-
-Create the first admin with `sudo -u airgap-secops airgap-secops --config /etc/airgap-secops/config.toml user add <name> admin --password-file <file>`.
+For a preconfigured appliance, build with `cargo build --locked --release -p secops-server`. Prepare your own configuration using `secops/config.toml` as a reference. Set the HTTPS chain and private key, the Graylog access token and the HTTP ingest token for the services you use. Store these files in `/etc/airgap-secops` with access restricted to root and the service group. From the checkout root, run `sudo deploy/secops/install.sh target/release/airgap-secops ui /path/to/your/config.toml`. Supplying a third argument replaces the installed configuration and starts the service. Run `sudo /usr/local/bin/airgap-secops setup` to create the first administrator.
 
 Optional sections, each off until set: `[intel] feeds_enabled`, `[sigma]`, `[unifi]`, `[analyst]`, `[notify]`, `[geo]`, `[crown.vcenter]`, `[crown.cloudflare]`, `[deception]`. Their setup is in `docs/API.md` and the feature docs linked from the top-level README.
 

@@ -63,10 +63,16 @@ base64.workspace = true
 subtle.workspace = true
 clap.workspace = true
 tower-http.workspace = true
+libc.workspace = true
+tempfile.workspace = true
+x509-parser.workspace = true
+rpassword = "7.5"
+zeroize = "1"
+toml_edit = "0.25"
 
 [dev-dependencies]
+proptest.workspace = true
 secops-contain = { workspace = true, features = ["mock"] }
-tempfile.workspace = true
 tower.workspace = true
 http-body-util.workspace = true
 secops-agent = { path = "../secops-agent" }

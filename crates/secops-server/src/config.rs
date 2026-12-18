@@ -44,6 +44,8 @@ pub struct Config {
 #[serde(default, deny_unknown_fields)]
 pub struct Web {
     pub bind: SocketAddr,
+    /// DNS name or IP the operator opens in a browser. The listen address can be a wildcard.
+    pub browser_host: Option<String>,
     /// PEM certificate chain and key; when absent a self-signed pair is made
     /// under `data_dir/tls/` on first start, for development.
     pub cert: Option<PathBuf>,
@@ -55,9 +57,13 @@ pub struct Web {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ingest {
+    #[serde(deserialize_with = "listener")]
     pub syslog_udp: Option<SocketAddr>,
+    #[serde(deserialize_with = "listener")]
     pub syslog_tcp: Option<SocketAddr>,
+    #[serde(deserialize_with = "listener")]
     pub gelf_udp: Option<SocketAddr>,
+    #[serde(deserialize_with = "listener")]
     pub gelf_tcp: Option<SocketAddr>,
     /// Bearer token for `POST /api/ingest`; HTTP ingest is off without one.
     pub http_token_file: Option<PathBuf>,
@@ -231,10 +237,28 @@ impl Default for Web {
     fn default() -> Self {
         Web {
             bind: "0.0.0.0:8443".parse().expect("static address"),
+            browser_host: None,
             cert: None,
             key: None,
             session_hours: 12,
         }
+    }
+}
+
+// Omitting a listener keeps the legacy defaults. An explicit false turns one off.
+fn listener<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<SocketAddr>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Setting {
+        Address(SocketAddr),
+        Enabled(bool),
+    }
+    match Setting::deserialize(d)? {
+        Setting::Address(addr) => Ok(Some(addr)),
+        Setting::Enabled(false) => Ok(None),
+        Setting::Enabled(true) => Err(serde::de::Error::custom(
+            "supply an address and port or false",
+        )),
     }
 }
 
@@ -267,8 +291,11 @@ impl Config {
     pub fn load(path: &std::path::Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
-        let cfg: Config = toml::from_str(&text)
-            .map_err(|e| anyhow::anyhow!("parsing {}: {e}", path.display()))?;
+        Self::parse(&text).map_err(|e| anyhow::anyhow!("checking {}: {e}", path.display()))
+    }
+
+    pub fn parse(text: &str) -> anyhow::Result<Self> {
+        let cfg: Config = toml::from_str(text)?;
         anyhow::ensure!(
             (1..=3650).contains(&cfg.retention_days),
             "retention_days must be between 1 and 3650"

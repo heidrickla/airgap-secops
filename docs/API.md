@@ -291,7 +291,7 @@ The query language's `geoip(<field>[, <attribute>])` eval function looks an addr
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/api/sources` | | `{"listeners":[{"proto","port","events_1h","errors_1h"}],"graylog":{"url","cursor","last_pull","lag_seconds","events_1h","error","enabled"},"by_source":[{"source","kind","host","last_seen","events_24h"}],"retention":{"days","partitions":[{"day","events","bytes"}]}}` |
+| GET | `/api/sources` | | `{"listeners":[{"proto","address","port","events_1h","errors_1h"}],"graylog":{"url","cursor","last_pull","lag_seconds","events_1h","error","enabled"},"by_source":[{"source","kind","host","last_seen","events_24h"}],"retention":{"days","partitions":[{"day","events","bytes"}]}}` |
 | GET | `/api/users` | | admin: `[{"username","role","created"}]` |
 | POST | `/api/users` | `{"username","password","role"}` | admin: 201 and the user; 400 when it exists or the password is under 12 characters |
 | PATCH | `/api/users/{name}` | `{"role"}` and/or `{"password"}` | admin: the user; a new password ends their sessions |
