@@ -10,7 +10,15 @@ version=$(awk -F'"' '/^version = "/ {print $2; exit}' Cargo.toml)
 [[ $(readelf -h "$binary") == *"X86-64"* ]] || { echo "Expected an x86-64 Linux binary" >&2; exit 1; }
 glibc=$(readelf --version-info "$binary" | awk '/Name: GLIBC_/ {print $3}' | sort -V | tail -1)
 [[ "$glibc" == GLIBC_* && $(printf '%s\n' "$glibc" GLIBC_2.35 | sort -V | tail -1) == GLIBC_2.35 ]] ||
-    { echo "Build for Linux glibc 2.35 or earlier. See docs/SETUP.md." >&2; exit 1; }
+    { echo "Build for Linux glibc 2.35 or earlier. See docs/development.md." >&2; exit 1; }
+# Generated Rust sources can retain build paths even after stripping symbols.
+# The server also contains intentional /home/*/ patterns for monitored files.
+if LC_ALL=C grep -aE '/(home|Users)/[^/*[:cntrl:]]+/|/root/\.(cargo|rustup|cache)/' "$binary" >/dev/null; then
+    echo "Server includes a home directory. Rebuild with path remapping as in docs/development.md." >&2
+    exit 1
+else
+    [[ $? == 1 ]] || { echo "Could not check server build paths." >&2; exit 1; }
+fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 root="$work/package"

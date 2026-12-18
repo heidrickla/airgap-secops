@@ -26,10 +26,11 @@ The `airgap-sensor` binary is built from `secops-ndr`, and `airgap-update` and `
 
 ## Build the Linux packages
 
-Build from the root of a clean Git checkout. The Debian packager uses `git ls-files` to include only versioned UI, rules and playbooks. It needs binutils and dpkg. Build the portable server using cargo-zigbuild and Zig.
+Build from the root of a clean Git checkout. The Debian packager uses `git ls-files` to include only versioned UI, rules and playbooks. It needs binutils and dpkg. Build the portable server using cargo-zigbuild and Zig. Remap the home, checkout and target directories so generated code uses neutral paths in error messages. The packager rejects binaries that still contain personal home directories.
 
 ```bash
-CARGO_PROFILE_RELEASE_STRIP=symbols cargo zigbuild --locked --release -p secops-server --target x86_64-unknown-linux-gnu.2.35
+RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/src/airgap-secops --remap-path-prefix=$PWD/target=/build/target" \
+  CARGO_PROFILE_RELEASE_STRIP=symbols cargo zigbuild --locked --release -p secops-server --target x86_64-unknown-linux-gnu.2.35
 bash packaging/debian.sh target/x86_64-unknown-linux-gnu/release/airgap-secops dist
 ```
 
