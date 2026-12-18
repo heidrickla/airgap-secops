@@ -217,6 +217,7 @@ export function sampleState(now = Date.now()) {
   const perMinute = Array.from({ length: 60 }, (_, i) => ({ t: iso(now - (59 - i) * MIN), count: 180 + Math.round(60 * Math.sin(i / 6)) + (i % 7) * 4 }));
   const partitions = Array.from({ length: 30 }, (_, i) => ({ day: new Date(now - (29 - i) * DAY).toISOString().slice(0, 10), events: 40000 + ((i * 7919) % 9000), bytes: 90e6 + ((i * 104729) % 30e6) }));
   return {
+    notify: notifySample(now),
     now, events, alerts, incidents, timelines, graphFor, agents, commands, inventories, installers, tokens, defaultPolicy, tree, treeGraph, storylineFor, rules, yamlFor, attack, playbooks, runs, iocs, intel, perMinute, partitions,
     feeds: [{ name: 'abuse-ch', path: 'intel/inbox/abuse-ch', last_import: iso(now - 3 * HOUR), count: 412 }, { name: 'otx', path: 'intel/inbox/otx', last_import: null, count: 0 }],
     saved: [{ id: 's1', name: 'Failed SSH logins by source', query: 'action=login_failure | stats count by src_ip | sort -count', range: '-24h' }],
@@ -781,7 +782,7 @@ function notifySample(now) {
 }
 
 function notifyRoutes({ st, p, method, Q, body, send, admin, audit, me }) {
-  const N = (st.notify ||= notifySample(st.now));
+  const N = st.notify;
   const live = () => N.mutes.filter((x) => x.active && Date.parse(x.expires) > Date.now());
   const scopeText = (sc = {}) => {
     const parts = ['hosts', 'rules', 'tags', 'entities'].filter((k) => (sc[k] || []).length).map((k) => `${k} ${sc[k].join(', ')}`);

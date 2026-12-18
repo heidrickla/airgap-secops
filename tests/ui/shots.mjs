@@ -16,22 +16,29 @@ const mock = createMock();
 const base = await mock.listen(0);
 const b = await launch(chrome);
 let bad = 0;
+
+// Show the example maintenance banner on the page that explains it.
+const sampleMutes = mock.state.notify.mutes;
+async function loadPage(name, hash, viewport) {
+  mock.state.notify.mutes = name === 'notifications' ? sampleMutes : [];
+  b.errors.length = 0;
+  await visit(b, `${base}/index.html${hash}`, viewport);
+}
+
 try {
   await visit(b, base + '/login.html');
   await shot(b, path.join(out, 'login.png'));
   await signIn(b, base);
   for (const [name, hash] of PAGES) {
-    b.errors.length = 0;
-    await visit(b, `${base}/index.html${hash}`);
+    await loadPage(name, hash);
     await shot(b, path.join(out, `${name}.png`));
     const wide = await evalJs(b, 'document.documentElement.scrollWidth > innerWidth');
     const errs = b.errors.filter((e) => !expected(name, e));
     console.log(`${name}: ${errs.length ? 'ERRORS ' + errs.join(' | ') : 'ok'}${wide ? ' (sideways scroll at 1400)' : ''}`);
-    if (errs.length) bad++;
+    if (wide || errs.length) bad++;
   }
   for (const [name, hash] of PAGES) {
-    b.errors.length = 0;
-    await visit(b, `${base}/index.html${hash}`, { width: 390, height: 844 });
+    await loadPage(name, hash, { width: 390, height: 844 });
     const errs = b.errors.filter((e) => !expected(name, e));
     const over = await evalJs(b, 'document.documentElement.scrollWidth - innerWidth');
     if (process.env.MOBILE_SHOTS) await shot(b, path.join(out, `mobile-${name}.png`));

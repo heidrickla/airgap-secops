@@ -1,114 +1,78 @@
-# airgap-secops
+# Airgap SecOps
 
-A self-hosted SIEM, EDR, NDR and threat intelligence platform in Rust that runs on your own hardware and makes no outside call unless you turn one on.
+Airgap SecOps is a self-hosted security console that brings logs, endpoint activity and network traffic together so you can trace an alert from its first event to the response.
 
-![Overview](docs/shots/overview.png)
+[Download the installers](https://github.com/heidrickla/airgap-secops/releases/tag/v0.2.0) · [Setup guide](docs/SETUP.md) · [Console tour](docs/SCREENSHOTS.md)
 
-One server binary (`airgap-secops`) takes logs over syslog, GELF, HTTP or a Graylog pull, keeps 30 days of searchable events, runs detection rules, groups alerts into incidents and serves the web UI. A Linux and Windows endpoint agent (`airgap-agent`), a network sensor (`airgap-sensor`) and a patch helper (`airgap-update`) extend it.
+![Overview with open incidents, incoming events, recent alerts and the accounts and hosts at highest risk](docs/shots/overview.png)
 
-## Features
+## Install on one Linux server
 
-- Search: a pipe query language (`stats`, `timechart`, `eval`, `lookup ioc` and more) over day-partitioned full-text storage, with saved searches and dashboards.
-- Detection: 98 shipped YAML rules mapped to MITRE ATT&CK, each with its own tests, plus a rule editor, risk-based alerting, behavior baselines and an importer for SigmaHQ rules.
-- Incidents and playbooks: alerts grouped by shared entities, SLA due dates, a story graph and timeline, and YAML playbooks with approval steps.
-- Endpoints: process, network, file and login telemetry, process storylines, ransomware, canary and YARA detection, response actions (isolate, kill, quarantine, collect a file, triage, live response) and fleet hunting with an osquery-like language.
-- Network: flows, DNS, HTTP, TLS and SSH metadata from the sensor, NetFlow, IPFIX, Zeek and Suricata records, assets, beacons and a traffic map.
-- Threat intelligence: scored indicators, 14 built-in feed subscriptions, off until enabled (abuse.ch URLhaus, ThreatFox, Feodo Tracker and SSLBL; Spamhaus DROP v4 and v6; CISA KEV; Tor exits; Emerging Threats compromised IPs; blocklist.de; CIRCL OSINT; MITRE ATT&CK; Arch and Debian security advisories). abuse.ch feeds need a free Auth-Key from a key file, sent in a header or in the URL path at `{key}`, and never logged, shown or put in an error. Also a knowledge graph of actors and malware, retrohunts, a TAXII 2.1 server and a MISP export.
-- Deception: decoy listeners on agents and honeytokens, each touch a high-severity alert.
-- Integrity: hash-chained audit log, alerts and sealed event days, with signed checkpoints.
-- Operations: noise filters and suppressions, plus a learned baseline of steadily recurring low-risk alert patterns (never an address that intel, deception, containment or an open incident marks as bad; public addresses wait for approval), email alerting, IP geolocation, containment at a UniFi gateway, a local AI analyst (OpenAI-compatible server), detection validation and signed, staged patching.
+Start with an x86-64 server running systemd and glibc 2.35 or newer. The package includes the server, web console, detection rules and playbooks. You can sign in locally and search events without a cloud account, identity provider or Graylog.
 
-[docs/FEATURES.md](docs/FEATURES.md) describes each area.
+Download the package and checksum for your system into the same folder. Run the command in that folder. It verifies the download before installing.
 
-## Install
+| System | Package | Checksum |
+| --- | --- | --- |
+| Arch Linux | [Download .pkg.tar.zst](https://github.com/heidrickla/airgap-secops/releases/download/v0.2.0/airgap-secops-0.2.0-1-x86_64.pkg.tar.zst) | [SHA-256](https://github.com/heidrickla/airgap-secops/releases/download/v0.2.0/airgap-secops-0.2.0-1-x86_64.pkg.tar.zst.sha256) |
+| Debian 13 or Ubuntu 24.04 | [Download .deb](https://github.com/heidrickla/airgap-secops/releases/download/v0.2.0/airgap-secops_0.2.0-1_amd64.deb) | [SHA-256](https://github.com/heidrickla/airgap-secops/releases/download/v0.2.0/airgap-secops_0.2.0-1_amd64.deb.sha256) |
 
-Start with one x86-64 Linux server running systemd. Follow the [three-step setup guide](docs/SETUP.md) to install the Arch Linux or Debian/Ubuntu package, then run
+### Arch Linux
+
+```bash
+pkg=airgap-secops-0.2.0-1-x86_64.pkg.tar.zst
+sha256sum -c "$pkg.sha256" && sudo pacman -U "./$pkg"
+```
+
+### Debian or Ubuntu
+
+```bash
+pkg=airgap-secops_0.2.0-1_amd64.deb
+sha256sum -c "$pkg.sha256" && sudo apt install "./$pkg"
+```
+
+### First sign-in
 
 ```bash
 sudo airgap-secops setup
 ```
 
-Choose your browser address, a local administrator and how long to keep events. Setup can make the HTTPS certificate, creates the folders and service account, and checks the running console. Sign in at the URL it prints. Open Sources to send and find a test event. Logs stay local by default. Graylog is optional.
+Enter the address you use to reach the server and choose a local administrator. Setup can generate an HTTPS certificate or use yours. It creates the service account and folders, sets permissions and checks the running console. The defaults keep 30 days of events and accept logs only from the server itself.
 
-To build from a checkout, follow [Building from source](docs/SETUP.md#building-from-source). See [development](docs/development.md) for tests and [appliance deployment](deploy/README.md) for agents, sensors, Graylog, hardened Arch images and patching.
+Open the printed URL. If you generated a certificate, compare its SHA-256 fingerprint in your browser with the one in the terminal before signing in. Run `sudo airgap-secops setup --check` to see the URL, fingerprint and service status again.
 
-To look at the UI without installing, run `node tests/ui/mock-server.mjs` and open http://127.0.0.1:8099 (admin, analyst or viewer, password `mock`).
+Already running SecOps? Follow the [upgrade instructions](docs/SETUP.md#upgrades-and-recovery) for your installation method.
 
-## Example
+## Find your first event
 
-A minimal unprivileged configuration from a checkout, with data in `./data` and a self-signed certificate. Create the first user with `airgap-secops --config <file> user add`, then start the server with `airgap-secops --config <file>`:
+In Sources, choose Copy command under Test a log source. Run it in the server terminal, wait a few seconds and choose View syslog events. Search should show `First SecOps event`. If the test command is missing, use `sudo airgap-secops setup --inputs` to enable local syslog over TCP on a free port such as `127.0.0.1:1514`.
 
-```toml
-data_dir = "data"
-ui_dir = "ui"
-retention_days = 30
+![Sources on a new Ubuntu server with four local listeners and one received syslog event](docs/shots/setup-sources.png)
 
-[web]
-bind = "127.0.0.1:8443"
+[Download the one-page guide](https://github.com/heidrickla/airgap-secops/releases/download/v0.2.0/Airgap-SecOps-setup.pdf) for the installation commands and first sign-in check.
 
-[ingest]
-syslog_udp = "127.0.0.1:5514"
-syslog_tcp = "127.0.0.1:1514"
-gelf_udp = "127.0.0.1:12201"
-gelf_tcp = "127.0.0.1:12201"
+## Investigate failed sign-ins
 
-[detect]
-rules_dir = "rules"
-playbooks_dir = "playbooks"
+Once you collect authentication logs, run this query in Search. Each row shows a source address, its failed attempts and the number of distinct users involved.
+
+```text
+action=login_failure | stats count, dc(user) as users by src_ip | sort -count
 ```
 
-Every other key has a default; unknown keys are rejected at start.
+Save a search as a dashboard panel to follow changes over time. The sample dashboard shows when failures rose and which addresses contributed most. To explore the sample data without installing the server, run `node tests/ui/mock-server.mjs` from a checkout with Node.js 24. Open `http://127.0.0.1:8099` and sign in as `analyst` with the demo password `mock`.
 
-A detection rule is a YAML file in `rules/`. This excerpt of `rules/ssh-brute-force.yml` alerts when one address fails SSH login ten times in five minutes; every rule's `tests` run in `cargo test`:
+![SSH activity dashboard with failed logins over time, source addresses and event types](docs/shots/dashboards.png)
 
-```yaml
-id: ssh-brute-force
-title: SSH brute force
-severity: high
-risk: 40
-techniques:
-  - {id: T1110.001, tactic: credential-access}
-kind: stream
-detection:
-  failed:
-    kind: sshd
-    action: login_failure
-  condition: failed
-threshold:
-  count: 10
-  within: 5m
-  by: [src_ip]
-tests:
-  - name: ten failures from one address
-    events:
-      - {kind: sshd, action: login_failure, user: bob, src_ip: 203.0.113.9, host: web1, _repeat: 10}
-```
+## From detection to response
 
-A Search page query for the noisiest sources:
-
-```
-sshd action=login_failure earliest=-24h | stats count, dc(user) as users by src_ip | where count > 20 | sort -count | head 10
-```
+- Collect syslog, GELF and HTTP events or pull from Graylog. Use the Windows and Linux agents to follow process trees. Search Windows event logs and Sysmon records or hunt across Linux hosts.
+- Review alerts from 98 built-in detection rules, import Sigma rules and validate MITRE ATT&CK coverage. Test rules against stored events. Use learned baselines and filters to reduce repeated alerts.
+- Follow related accounts and machines through an incident timeline. Inspect DNS, network flows and the [traffic map](docs/SCREENSHOTS.md#network) with local IP geolocation. Check indicators against optional threat feeds, search past events for a new match or exchange data through TAXII and MISP.
+- Use six built-in playbooks or build your own with approval steps. Review a proposed action before isolating an endpoint or blocking traffic through UniFi. Send email or [Home Assistant notifications](docs/API.md#home-assistant-notifications).
+- Get alerts when someone touches a decoy or uses a honeytoken. Verify sealed event history and signed audit checkpoints. Optional components include a local AI analyst and staged, signed appliance updates.
 
 ## Documentation
 
-| File | Holds |
-|---|---|
-| [docs/SETUP.md](docs/SETUP.md) | First sign-in, HTTPS, log inputs, upgrades and password recovery |
-| [docs/FEATURES.md](docs/FEATURES.md) | Each feature area in detail |
-| [docs/DESIGN.md](docs/DESIGN.md) | Architecture, every crate and its contract, the data flow |
-| [docs/API.md](docs/API.md) | The HTTP API, route by route |
-| [docs/DESIGN-XDR.md](docs/DESIGN-XDR.md) | Endpoint agent, network sensor and intel: event contract and agent protocol |
-| [docs/DESIGN-DECEPTION.md](docs/DESIGN-DECEPTION.md) | Decoys and honeytokens |
-| [docs/CROWN.md](docs/CROWN.md) | Log sources for high-value systems and their setup |
-| [docs/INTEGRITY.md](docs/INTEGRITY.md) | Tamper-evident storage |
-| [docs/GEO.md](docs/GEO.md) | IP geolocation |
-| [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md) | Every UI page |
-| [docs/development.md](docs/development.md) | Building, testing and contributing |
-| [deploy/README.md](deploy/README.md) | Deployment walk-through |
-| [deploy/agent-windows/README.md](deploy/agent-windows/README.md) | Windows agent |
-| [deploy/update/README.md](deploy/update/README.md) | Automated patching |
+[Feature guide](docs/FEATURES.md) · [Deployment](deploy/README.md) · [API](docs/API.md) · [Architecture](docs/DESIGN.md) · [Data integrity](docs/INTEGRITY.md)
 
-## License
-
-MIT. See [LICENSE](LICENSE).
+[Build from source](docs/SETUP.md#building-from-source) · [Development and contributing](docs/development.md) · [MIT license](LICENSE)

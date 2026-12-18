@@ -77,7 +77,7 @@ Open http://127.0.0.1:8099 and sign in as `admin`, `analyst` or `viewer` with th
 node tests/ui/shots.mjs docs/shots
 ```
 
-This loads every page against the mock server at 1400 px in the dark theme, writes one PNG per page, then loads each at 390 px and checks that nothing scrolls sideways. It exits 1 on a console error. [SCREENSHOTS.md](SCREENSHOTS.md) lists the pages. Without a Chrome it prints a message and does nothing.
+The script uses Chrome or Chromium to capture the dark theme at 1400 px and checks the same pages at 390 px. It exits with status 1 on a console error or horizontal overflow at either width. The sample email mute appears only on Notifications. If no browser is available, the script prints a message and leaves the existing images alone. The [screenshot gallery](SCREENSHOTS.md) explains how to capture the separate first-run view on a disposable server.
 
 ## Detection rules and their tests
 

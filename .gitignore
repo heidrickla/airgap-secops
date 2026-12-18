@@ -3,3 +3,7 @@ dev/*.local
 dev/seed-*/
 *.iso
 .claude/
+AGENTS.md
+CLAUDE.md
+CONTRIBUTING.md
+.cursorrules
