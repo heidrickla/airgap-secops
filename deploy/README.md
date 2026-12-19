@@ -33,7 +33,7 @@ Detach the ISOs and reboot.
 
 ## 3. Ship journals (every Arch host)
 
-`logship/setup.sh <graylog-host>` as root installs syslog-ng and forwards the journal over TCP 1514. It also adds what the stock AppArmor profile is missing.
+`logship/setup.sh <graylog-host>` as root forwards the journal to Graylog over TCP 1514: through syslog-ng on Arch, where it also adds what the stock AppArmor profile is missing, and through rsyslog on Debian and Ubuntu.
 
 ## 4. airgap-secops (secops server)
 
