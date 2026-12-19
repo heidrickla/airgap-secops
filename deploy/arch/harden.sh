@@ -100,6 +100,11 @@ net.ipv4.conf.all.log_martians = 1
 net.ipv6.conf.all.disable_ipv6 = 1
 net.ipv6.conf.default.disable_ipv6 = 1
 EOF
+if [ "$role" = sensor ]; then
+  # The mirror port takes in other hosts' broadcasts, which the kernel calls
+  # martians; log martians on the LAN interface only.
+  printf 'net.ipv4.conf.all.log_martians = 0\nnet.ipv4.conf.%s.log_martians = 1\n' "$lan_if" > /etc/sysctl.d/92-sensor-martians.conf
+fi
 if [ "$role" = graylog ]; then
   # OpenSearch (inside the Graylog data node) needs many memory maps, and podman needs forwarding.
   printf 'vm.max_map_count = 262144\nnet.ipv4.ip_forward = 1\n' > /etc/sysctl.d/91-graylog.conf
@@ -132,6 +137,10 @@ table inet filter {
 $podman_dns
     ip protocol icmp icmp type { echo-request, destination-unreachable, time-exceeded } limit rate 10/second accept
     ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } jump lan
+    # Broadcast and multicast discovery from other LAN devices (the gateway,
+    # phones) is dropped without a log line, so the log rule sees only traffic
+    # aimed at this host.
+    meta pkttype { broadcast, multicast } drop
     log prefix "nft-drop " level info limit rate 5/second drop
   }
   chain lan {
