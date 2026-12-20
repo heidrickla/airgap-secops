@@ -25,7 +25,7 @@ secops-notify = { path = "crates/secops-notify" }
 secops-geo = { path = "crates/secops-geo" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serde_yaml_ng = "0.10"
+yaml_serde = "0.10.7"
 toml = "0.9"
 thiserror = "2"
 anyhow = "1"
@@ -60,7 +60,8 @@ tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["fs", "set-header", "limit"] }
 http-body-util = "0.1"
 libc = "0.2"
-yara-x = "1.25"
+# The published crate includes generated protobuf bindings for the built-in modules.
+yara-x = { version = "1.25", default-features = false, features = ["constant-folding", "default-modules", "exact-atoms", "fast-regexp"] }
 md-5 = "0.10"
 x509-parser = "0.18"
 ring = "0.17"

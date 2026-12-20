@@ -31,7 +31,7 @@ struct Case {
     #[serde(default = "one")]
     repeat: usize,
     #[serde(default)]
-    expect: BTreeMap<String, Option<serde_yaml_ng::Value>>,
+    expect: BTreeMap<String, Option<yaml_serde::Value>>,
     #[serde(default)]
     fires: Vec<String>,
 }
@@ -54,7 +54,7 @@ fn fixtures() -> Vec<Fixture> {
     files.sort();
     files
         .iter()
-        .map(|p| serde_yaml_ng::from_str(&std::fs::read_to_string(p).unwrap()).unwrap())
+        .map(|p| yaml_serde::from_str(&std::fs::read_to_string(p).unwrap()).unwrap())
         .collect()
 }
 
@@ -69,10 +69,10 @@ fn config() -> CrownConfig {
     }
 }
 
-fn text(v: &serde_yaml_ng::Value) -> String {
+fn text(v: &yaml_serde::Value) -> String {
     match v {
-        serde_yaml_ng::Value::String(s) => s.clone(),
-        other => serde_yaml_ng::to_string(other).unwrap().trim().to_owned(),
+        yaml_serde::Value::String(s) => s.clone(),
+        other => yaml_serde::to_string(other).unwrap().trim().to_owned(),
     }
 }
 

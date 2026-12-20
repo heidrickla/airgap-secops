@@ -207,13 +207,13 @@ impl Step {
 impl Playbook {
     pub fn from_yaml(text: &str) -> Result<Playbook> {
         let pb: Playbook =
-            serde_yaml_ng::from_str(text).map_err(|e| PlaybookError::Invalid(e.to_string()))?;
+            yaml_serde::from_str(text).map_err(|e| PlaybookError::Invalid(e.to_string()))?;
         pb.validate()?;
         Ok(pb)
     }
 
     pub fn to_yaml(&self) -> Result<String> {
-        serde_yaml_ng::to_string(self).map_err(|e| PlaybookError::Invalid(e.to_string()))
+        yaml_serde::to_string(self).map_err(|e| PlaybookError::Invalid(e.to_string()))
     }
 
     pub fn step(&self, id: &str) -> Option<&Step> {

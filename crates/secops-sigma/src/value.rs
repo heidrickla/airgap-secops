@@ -5,7 +5,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use serde_yaml_ng::Value;
+use yaml_serde::Value;
 
 /// Most values one test may expand to (windash and base64offset multiply them).
 const MAX_VARIANTS: usize = 256;
@@ -489,7 +489,7 @@ mod tests {
     use proptest::prelude::*;
 
     fn y(s: &str) -> Value {
-        serde_yaml_ng::from_str(s).unwrap()
+        yaml_serde::from_str(s).unwrap()
     }
 
     fn low(field: &str, mods: &[&str], v: &str) -> Result<Lowered, String> {

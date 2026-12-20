@@ -3,9 +3,9 @@
 use crate::engine::Engine;
 use crate::rule::{Rule, RuleKind};
 use secops_core::{Event, QueryEngine, QueryError, QueryResult, Row, Severity, TimeRange};
-use serde_yaml_ng::Value;
 use std::collections::BTreeMap;
 use time::OffsetDateTime;
+use yaml_serde::Value;
 
 const BASE_TIME: i64 = 1_800_000_000;
 

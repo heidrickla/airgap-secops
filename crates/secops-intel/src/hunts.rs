@@ -733,6 +733,19 @@ rule Other { condition: false }
         assert!(!s.delete_hunt(h.id).unwrap());
     }
 
+    #[test]
+    fn yara_hunts_can_use_builtin_modules() {
+        let rule = r#"
+import "math"
+rule MeanA {
+  condition:
+    math.mean(0, filesize) == 65.0
+}
+"#;
+        assert_eq!(test_yara(rule, b"AAAA").unwrap(), ["MeanA"]);
+        assert!(test_yara(rule, b"AAAB").unwrap().is_empty());
+    }
+
     fn ev(host: &str, src: &str, process: &str) -> Event {
         let mut e = Event::new("test", host, "msg");
         e.time = now();

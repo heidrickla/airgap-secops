@@ -3,8 +3,8 @@
 
 use crate::model::LogSource;
 use serde::Deserialize;
-use serde_yaml_ng::Mapping;
 use std::collections::BTreeMap;
+use yaml_serde::Mapping;
 
 /// The built-in mapping.
 pub const BUILTIN: &str = include_str!("../../../deploy/secops/sigma-mapping.yaml");
@@ -86,14 +86,14 @@ impl FieldMapping {
     /// The built-in mapping alone.
     pub fn builtin() -> FieldMapping {
         FieldMapping {
-            file: serde_yaml_ng::from_str(BUILTIN).expect("the built-in Sigma mapping parses"),
+            file: yaml_serde::from_str(BUILTIN).expect("the built-in Sigma mapping parses"),
         }
     }
 
     /// The built-in mapping with `extra` (the same YAML shape) merged over it: its fields
     /// override, a logsource with a known name replaces that one, new ones are tried first.
     pub fn with_extension(extra: &str) -> Result<FieldMapping, String> {
-        let ext: MappingFile = serde_yaml_ng::from_str(extra)
+        let ext: MappingFile = yaml_serde::from_str(extra)
             .map_err(|e| format!("the Sigma mapping file does not parse: {e}"))?;
         let mut m = FieldMapping::builtin();
         m.file.fields.extend(ext.fields);

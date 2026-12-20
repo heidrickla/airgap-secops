@@ -30,8 +30,8 @@ impl RuleError {
     }
 }
 
-impl From<serde_yaml_ng::Error> for RuleError {
-    fn from(e: serde_yaml_ng::Error) -> Self {
+impl From<yaml_serde::Error> for RuleError {
+    fn from(e: yaml_serde::Error) -> Self {
         let (line, column) = e
             .location()
             .map(|l| (l.line(), l.column()))

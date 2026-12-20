@@ -2,7 +2,7 @@
 //! correlation form. Parsing is lenient about metadata and strict about what detection needs.
 
 use serde::Serialize;
-use serde_yaml_ng::{Mapping, Value};
+use yaml_serde::{Mapping, Value};
 
 /// The tactics as Sigma tags name them (`attack.defense-evasion`), in kill-chain order.
 /// ATT&CK v19 split Defense Evasion into Stealth and Defense Impairment; SigmaHQ uses both.
@@ -233,7 +233,7 @@ impl SigmaRule {
 /// as re-serialized text; a single document keeps the file as written, comments included.
 pub fn parse_file(text: &str) -> Vec<Result<SigmaRule, String>> {
     let mut docs = Vec::new();
-    for de in serde_yaml_ng::Deserializer::from_str(text) {
+    for de in yaml_serde::Deserializer::from_str(text) {
         match serde::Deserialize::deserialize(de) {
             Ok(Value::Null) => {}
             Ok(v) => docs.push(Ok(v)),
@@ -250,7 +250,7 @@ pub fn parse_file(text: &str) -> Vec<Result<SigmaRule, String>> {
             let source = if single {
                 text.to_owned()
             } else {
-                serde_yaml_ng::to_string(&v).unwrap_or_default()
+                yaml_serde::to_string(&v).unwrap_or_default()
             };
             SigmaRule::from_value(&v, source)
         })

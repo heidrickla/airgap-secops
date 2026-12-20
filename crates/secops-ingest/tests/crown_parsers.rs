@@ -26,7 +26,7 @@ struct Case {
     #[serde(default)]
     time: Option<String>,
     #[serde(default)]
-    expect: BTreeMap<String, Option<serde_yaml_ng::Value>>,
+    expect: BTreeMap<String, Option<yaml_serde::Value>>,
 }
 
 fn fixtures() -> Vec<(PathBuf, Fixture)> {
@@ -40,7 +40,7 @@ fn fixtures() -> Vec<(PathBuf, Fixture)> {
     files
         .into_iter()
         .map(|p| {
-            let f = serde_yaml_ng::from_str(&std::fs::read_to_string(&p).unwrap())
+            let f = yaml_serde::from_str(&std::fs::read_to_string(&p).unwrap())
                 .unwrap_or_else(|e| panic!("{}: {e}", p.display()));
             (p, f)
         })
@@ -51,10 +51,10 @@ fn added_after_parsing(key: &str) -> bool {
     key.starts_with("crown.") || matches!(key, "tags" | "vault.via_broker" | "vcenter.sensitive")
 }
 
-fn text(v: &serde_yaml_ng::Value) -> String {
+fn text(v: &yaml_serde::Value) -> String {
     match v {
-        serde_yaml_ng::Value::String(s) => s.clone(),
-        other => serde_yaml_ng::to_string(other).unwrap().trim().to_owned(),
+        yaml_serde::Value::String(s) => s.clone(),
+        other => yaml_serde::to_string(other).unwrap().trim().to_owned(),
     }
 }
 

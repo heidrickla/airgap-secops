@@ -4,8 +4,8 @@ use crate::cond::glob;
 use ipnet::IpNet;
 use regex::{Regex, RegexBuilder};
 use secops_core::Event;
-use serde_yaml_ng::Value;
 use std::net::IpAddr;
+use yaml_serde::Value;
 
 #[derive(Debug, Clone, Copy)]
 enum Cmp {
@@ -201,7 +201,7 @@ pub(crate) enum Selection {
 
 impl Selection {
     pub(crate) fn compile(v: &Value) -> Result<Selection, String> {
-        fn map(m: &serde_yaml_ng::Mapping) -> Result<Vec<FieldTest>, String> {
+        fn map(m: &yaml_serde::Mapping) -> Result<Vec<FieldTest>, String> {
             if m.is_empty() {
                 return Err("a selection map is empty".to_owned());
             }
@@ -267,7 +267,7 @@ mod tests {
     }
 
     fn y(s: &str) -> Value {
-        serde_yaml_ng::from_str(s).unwrap()
+        yaml_serde::from_str(s).unwrap()
     }
 
     #[test]

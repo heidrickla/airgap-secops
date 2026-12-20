@@ -11,9 +11,9 @@ use regex::Regex;
 use secops_core::{Severity, Technique};
 use secops_detect::{Cond, Detection, Engine, Rule, RuleKind, Span, Threshold};
 use serde::{Deserialize, Serialize};
-use serde_yaml_ng::{Mapping, Value};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
+use yaml_serde::{Mapping, Value};
 
 /// Selection names the compiler adds; Sigma's own names never start with two underscores.
 pub const LOGSOURCE_SEL: &str = "__logsource";

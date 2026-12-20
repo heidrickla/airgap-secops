@@ -20,7 +20,7 @@ pub enum RuleKind {
 pub struct Detection {
     pub condition: String,
     #[serde(flatten)]
-    pub selections: BTreeMap<String, serde_yaml_ng::Value>,
+    pub selections: BTreeMap<String, yaml_serde::Value>,
 }
 
 /// Fire when `count` matches fall in one group inside the sliding window.
@@ -61,10 +61,10 @@ pub struct RuleTest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default)]
-    pub events: Vec<BTreeMap<String, serde_yaml_ng::Value>>,
+    pub events: Vec<BTreeMap<String, yaml_serde::Value>>,
     /// For scheduled rules: the rows the query returns.
     #[serde(default)]
-    pub rows: Vec<BTreeMap<String, serde_yaml_ng::Value>>,
+    pub rows: Vec<BTreeMap<String, yaml_serde::Value>>,
     /// Expected number of alerts; defaults to one.
     #[serde(default = "one")]
     pub fires: usize,
@@ -136,13 +136,13 @@ pub enum RuleNotify {
 impl Rule {
     /// Parses and fully validates one rule (conditions, regexes, CIDRs, thresholds).
     pub fn from_yaml(text: &str) -> Result<Rule, RuleError> {
-        let rule: Rule = serde_yaml_ng::from_str(text)?;
+        let rule: Rule = yaml_serde::from_str(text)?;
         crate::engine::compile(&rule)?;
         Ok(rule)
     }
 
     pub fn to_yaml(&self) -> String {
-        serde_yaml_ng::to_string(self).unwrap_or_default()
+        yaml_serde::to_string(self).unwrap_or_default()
     }
 
     /// Runs the rule's own `tests` and reports the first that does not behave as written.

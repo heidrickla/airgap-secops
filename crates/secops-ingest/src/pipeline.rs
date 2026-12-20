@@ -131,7 +131,7 @@ pub struct Pipeline {
 
 impl Pipeline {
     pub fn from_yaml(text: &str) -> Result<Self, IngestError> {
-        let file: PipelineFile = serde_yaml_ng::from_str(text)
+        let file: PipelineFile = yaml_serde::from_str(text)
             .map_err(|e| IngestError::Config(format!("pipeline: {e}")))?;
         let mut rules = Vec::new();
         for (i, spec) in file.rules.into_iter().enumerate() {
@@ -302,8 +302,8 @@ pub struct Assets {
 
 impl Assets {
     pub fn from_yaml(text: &str) -> Result<Self, IngestError> {
-        let file: AssetsFile = serde_yaml_ng::from_str(text)
-            .map_err(|e| IngestError::Config(format!("assets: {e}")))?;
+        let file: AssetsFile =
+            yaml_serde::from_str(text).map_err(|e| IngestError::Config(format!("assets: {e}")))?;
         let mut assets = Vec::new();
         for a in file.assets {
             let nets = a
