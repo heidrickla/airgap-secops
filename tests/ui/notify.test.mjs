@@ -61,7 +61,7 @@ const chrome = findChrome();
 test('while a mute is active every page shows the banner, and End now clears it', { skip: chrome ? false : 'no chrome installed', timeout: 120000 }, async () => {
   const mock = createMock();
   const base = await mock.listen(0);
-  const b = await launch(chrome);
+  const b = await launch(chrome, mock);
   try {
     await signIn(b, base);
     for (const hash of ['#/overview', '#/incidents', '#/notifications']) {

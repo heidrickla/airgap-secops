@@ -107,7 +107,7 @@ test('the mock keeps the API safety rules: an alert or incident, protection, one
 test('Contain from an alert, then Release now on the Containment page', { skip: chrome ? false : 'no chrome installed', timeout: 120000 }, async () => {
   const mock = createMock();
   const base = await mock.listen(0);
-  const b = await launch(chrome);
+  const b = await launch(chrome, mock);
   const settle = 'new Promise((r) => setTimeout(r, 500))';
   try {
     await signIn(b, base);
@@ -210,7 +210,7 @@ test('the mock keeps the blackhole rules: protected ranges, the wide flag, domai
 test('Blackhole from an alert, then Release now on the Containment page', { skip: chrome ? false : 'no chrome installed', timeout: 120000 }, async () => {
   const mock = createMock();
   const base = await mock.listen(0);
-  const b = await launch(chrome);
+  const b = await launch(chrome, mock);
   const settle = 'new Promise((r) => setTimeout(r, 500))';
   try {
     await signIn(b, base);

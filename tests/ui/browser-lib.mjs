@@ -113,13 +113,45 @@ class Cdp {
   }
 }
 
-export async function launch(chrome) {
+// A cold Chrome on a busy CI runner can take more than ten seconds to open its port.
+const START_MS = 30000;
+
+// Pass the mock server the page will use: when Chrome does not start, it is closed too.
+export async function launch(chrome, mock) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'soc-ui-chrome-'));
   const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--disable-gpu', '--no-first-run', '--no-sandbox', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
+  const stop = async () => {
+    if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
+      const gone = new Promise((r) => proc.once('exit', r));
+      proc.kill('SIGTERM');
+      const force = setTimeout(() => proc.kill('SIGKILL'), 2000);
+      await gone;
+      clearTimeout(force);
+    }
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  };
+  try {
+    return await connect(proc, dir, stop);
+  } catch (e) {
+    // A Chrome or a server left behind keeps the test process alive for ever.
+    await stop();
+    await mock?.close();
+    throw e;
+  }
+}
+
+async function connect(proc, dir, stop) {
+  let failed = null;
+  proc.once('error', (e) => { failed = e; });
   const portFile = path.join(dir, 'DevToolsActivePort');
-  for (let i = 0; i < 100 && !fs.existsSync(portFile); i++) await new Promise((r) => setTimeout(r, 100));
-  const [port] = fs.readFileSync(portFile, 'utf8').split('\n');
-  const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
+  const port = () => (fs.existsSync(portFile) ? fs.readFileSync(portFile, 'utf8').split('\n')[0] : '');
+  for (const end = Date.now() + START_MS; !port();) {
+    if (failed) throw failed;
+    if (proc.exitCode !== null) throw new Error(`Chrome exited with ${proc.exitCode} before it opened its port`);
+    if (Date.now() > end) throw new Error(`Chrome opened no port within ${START_MS / 1000} s`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const target = await (await fetch(`http://127.0.0.1:${port()}/json/new?about:blank`, { method: 'PUT' })).json();
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((ok, bad) => { ws.onopen = ok; ws.onerror = bad; });
   const cdp = new Cdp(ws);
@@ -134,9 +166,8 @@ export async function launch(chrome) {
   return {
     cdp, errors,
     async close() {
-      ws.close(); proc.kill('SIGTERM');
-      await new Promise((r) => { proc.once('exit', r); setTimeout(r, 2000); });
-      fs.rmSync(dir, { recursive: true, force: true });
+      ws.close();
+      await stop();
     },
   };
 }

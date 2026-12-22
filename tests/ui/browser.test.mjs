@@ -6,10 +6,10 @@ import { findChrome, launch, visit, evalJs, signIn, PAGES } from './browser-lib.
 
 const chrome = findChrome();
 
-test('review shows the exact request before a decision and both pages serve the site icon', { skip: chrome ? false : 'no chrome installed', timeout: 45000 }, async () => {
+test('review shows the exact request before a decision and both pages serve the site icon', { skip: chrome ? false : 'no chrome installed', timeout: 90000 }, async () => {
   const mock = createMock();
   const base = await mock.listen(0);
-  const b = await launch(chrome);
+  const b = await launch(chrome, mock);
   try {
     await signIn(b, base);
     await visit(b, base + '/index.html#/playbooks');
@@ -35,7 +35,7 @@ test('review shows the exact request before a decision and both pages serve the 
 test('every page renders without console errors and fits a 390 px screen', { skip: chrome ? false : 'no chrome installed', timeout: 240000 }, async () => {
   const mock = createMock();
   const base = await mock.listen(0);
-  const b = await launch(chrome);
+  const b = await launch(chrome, mock);
   try {
     await signIn(b, base);
     for (const [name, hash] of PAGES) {
@@ -71,7 +71,7 @@ test('every page renders without console errors and fits a 390 px screen', { ski
 test('a page visited again in one session opens one dialog per click', { skip: chrome ? false : 'no chrome installed', timeout: 120000 }, async () => {
   const mock = createMock();
   const base = await mock.listen(0);
-  const b = await launch(chrome);
+  const b = await launch(chrome, mock);
   const settle = 'new Promise((r) => setTimeout(r, 500))';
   try {
     await signIn(b, base);

@@ -155,7 +155,7 @@ const settle = (ms = 500) => `new Promise((r) => setTimeout(r, ${ms}))`;
 test('the Traffic map renders offline, clicks through to a search and fits 390 px', { skip: chrome ? false : 'no chrome installed', timeout: 120000 }, async () => {
   const mock = createMock();
   const base = await mock.listen(0);
-  const b = await launch(chrome);
+  const b = await launch(chrome, mock);
   const urls = [];
   b.cdp.listeners.push((m) => { if (m.method === 'Network.requestWillBeSent') urls.push(m.params.request.url); });
   try {
@@ -217,7 +217,7 @@ test('the Traffic map renders offline, clicks through to a search and fits 390 p
 test('the admin card shows attribution and the stale warning, uploads and rolls back', { skip: chrome ? false : 'no chrome installed', timeout: 120000 }, async () => {
   const mock = createMock();
   const base = await mock.listen(0);
-  const b = await launch(chrome);
+  const b = await launch(chrome, mock);
   try {
     await signIn(b, base);
     await visit(b, `${base}/index.html#/admin`, { width: 1400 });
@@ -265,7 +265,7 @@ test('the admin card shows attribution and the stale warning, uploads and rolls 
 test('addresses on alerts, entities and indicators show where they are', { skip: chrome ? false : 'no chrome installed', timeout: 120000 }, async () => {
   const mock = createMock();
   const base = await mock.listen(0);
-  const b = await launch(chrome);
+  const b = await launch(chrome, mock);
   try {
     await signIn(b, base);
     await visit(b, `${base}/index.html#/alerts/0190a000-0000-7000-8000-000000000001`);

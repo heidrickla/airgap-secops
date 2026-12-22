@@ -148,7 +148,7 @@ const chrome = findChrome();
 test('a new filter can only be saved after a dry run of what is in the editor', { skip: chrome ? false : 'no chrome installed', timeout: 120000 }, async () => {
   const mock = createMock();
   const base = await mock.listen(0);
-  const b = await launch(chrome);
+  const b = await launch(chrome, mock);
   const settle = 'new Promise((r) => setTimeout(r, 400))';
   const saveDisabled = 'document.querySelector("dialog[open] [data-save]").disabled';
   try {
@@ -178,7 +178,7 @@ test('a new filter can only be saved after a dry run of what is in the editor', 
 test('the Baseline view warns when intel screening is off, and approves and revokes entries', { skip: chrome ? false : 'no chrome installed', timeout: 120000 }, async () => {
   const mock = createMock();
   const base = await mock.listen(0);
-  const b = await launch(chrome);
+  const b = await launch(chrome, mock);
   const settle = 'new Promise((r) => setTimeout(r, 400))';
   const text = 'document.querySelector("#view").innerText';
   try {
