@@ -1,0 +1,30 @@
+[package]
+name = "secops-enroll"
+description = "How a computer joins an airgap-secops server and talks to it: the HTTPS transport, enrollment, and the guided install of the agent and the sensor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+secops-core.workspace = true
+secops-tls.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+flate2.workspace = true
+reqwest.workspace = true
+rpassword.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+guided-setup.workspace = true
+
+[dev-dependencies]
+axum-server.workspace = true
+axum.workspace = true
+rcgen.workspace = true
+tempfile.workspace = true

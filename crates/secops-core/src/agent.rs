@@ -13,6 +13,10 @@ pub const AUTH_SCHEME: &str = "Agent";
 /// Seconds between heartbeats.
 pub const HEARTBEAT_SECS: u64 = 30;
 
+/// Ends the machine id a network sensor enrolls with. A computer that runs both the sensor
+/// and the agent has two records, and the server knows which one is which.
+pub const SENSOR_SUFFIX: &str = ":sensor";
+
 /// The stable id of one process on one host: hex of the first 16 bytes of
 /// sha256 over `agent_id:boot_id:pid:start_ticks`. The boot id and the start
 /// time in clock ticks since boot make it unique across pid reuse and reboots.

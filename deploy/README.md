@@ -45,20 +45,13 @@ For a preconfigured appliance, build with `cargo build --locked --release -p sec
 
 Optional sections, each off until set: `[intel] feeds_enabled`, `[sigma]`, `[unifi]`, `[analyst]`, `[notify]`, `[geo]`, `[crown.vcenter]`, `[crown.cloudflare]`, `[deception]`. Their setup is in `docs/API.md` and the feature docs linked from the top-level README.
 
-## 5. Endpoint agents
+## 5. Endpoint agents and network sensors
 
-Create an enrollment token under Endpoints.
+Add them from Endpoints in the console, as in [the setup guide](../docs/SETUP.md#4-add-computers). `agent/agent.toml`, `agent-windows/agent.toml` and `sensor/config.toml` describe every setting of the configuration that the installers write. [agent-windows/README.md](agent-windows/README.md) covers preparing Windows hosts for more telemetry.
 
-- Linux: `agent/install.sh <airgap-agent binary> [agent.toml] [ca.pem] [token file]` as root. Set `server_url` in `agent.toml` (`https://secops.example:8443` in the sample) and give the server's CA. The token is used once and removed after enrollment; on an upgrade, give only the binary.
-- Windows: [agent-windows/README.md](agent-windows/README.md).
+An agent can also run the sensor in its own process: turn on `[sensor]` in `agent.toml` and install `agent/sensor.conf` as the drop-in it describes.
 
-Binaries put in `<data_dir>/agent-installers/` appear on the Endpoints page with their SHA-256 and an install command.
-
-## 6. Network sensors
-
-`sensor/install.sh <airgap-sensor binary> [config.toml] [ca.pem] [ingest.token]` as root on a `sensor` box. Set `interface` to the SPAN or mirror port (or a bridge leg) and `url` under `[soc]` to the server; the token is the server's ingest token. The service runs as `airgap-sensor` with `CAP_NET_RAW` and `CAP_NET_ADMIN` only.
-
-## 7. Automated patching
+## 6. Automated patching
 
 The `airgap-update` helper on each appliance, the release key and building bundles: [update/README.md](update/README.md).
 

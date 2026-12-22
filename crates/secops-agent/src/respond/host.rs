@@ -9,8 +9,9 @@ use serde_json::{Value, json};
 
 use crate::collect::expand_glob;
 use crate::netlink::SockEntry;
-use crate::proc::{os_release, parse_passwd};
+use crate::proc::parse_passwd;
 use crate::respond::{Ctx, OUTPUT_CAP, Outcome, RunOutput};
+use secops_enroll::linux::os_release;
 
 const FILE_CAP: u64 = 64 * 1024;
 

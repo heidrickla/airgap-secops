@@ -7,11 +7,12 @@ license.workspace = true
 
 [[bin]]
 name = "airgap-sensor"
-path = "src/bin/airgap-sensor.rs"
+path = "src/bin/airgap-sensor/main.rs"
 
 [dependencies]
 secops-tls.workspace = true
 secops-core.workspace = true
+secops-enroll.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -31,7 +32,11 @@ libc.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 toml.workspace = true
+toml_edit.workspace = true
 reqwest.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+guided-setup.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

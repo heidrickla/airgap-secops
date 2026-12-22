@@ -3,18 +3,22 @@
 //! batches to the SOC's `POST /api/ingest` with the ingest bearer token,
 //! holding them in memory for a while when the SOC is unreachable.
 //!
+//! `airgap-sensor setup` asks for the interface, enrolls this computer and
+//! starts the service; an enrolled sensor reports over the agent protocol.
 //! `airgap-sensor run -c /etc/airgap-sensor/config.toml` captures;
 //! `airgap-sensor extract -c ... --id <community_id> --out flow.pcap` pulls
 //! one flow from the pcap ring; `airgap-sensor read <file>` prints a pcap's
 //! events as JSON lines without a SOC.
+
+mod setup;
+mod soc;
 
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use secops_core::Event;
 use secops_ndr::sensor::{self, SensorConfig};
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
-use std::collections::VecDeque;
+use soc::Poster;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,6 +39,18 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Set this computer up as a network sensor, or change its answers: choose the interface,
+    /// enroll with the server, start the service and wait until the server has heard from it.
+    Setup(setup::Args),
+    /// Stop and remove the sensor.
+    Uninstall {
+        /// Also delete its settings, identity, captured packets and account.
+        #[arg(long)]
+        purge: bool,
+        /// Make the changes without asking.
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// Capture and post events to the SOC.
     Run {
         #[arg(short, long, default_value = "/etc/airgap-sensor/config.toml")]
@@ -72,8 +88,11 @@ struct FileConfig {
 struct SocConfig {
     /// Base URL of the SOC, e.g. https://soc.example:8443
     url: String,
-    /// PEM bundle that signs the SOC's certificate; system roots when unset.
+    /// PEM bundle that signs the SOC's certificate; public roots when unset.
     ca_file: Option<PathBuf>,
+    /// The folder of the identity `airgap-sensor setup` enrolled. With it the sensor reports
+    /// as an agent does and is listed under Endpoints; `token_file` is not used.
+    state_dir: Option<PathBuf>,
     /// File holding the ingest bearer token (`ingest.http_token_file` on the SOC).
     token_file: PathBuf,
     /// Events per request (the SOC accepts at most 10000).
@@ -92,6 +111,7 @@ impl Default for SocConfig {
         SocConfig {
             url: String::new(),
             ca_file: None,
+            state_dir: None,
             token_file: PathBuf::from("/etc/airgap-sensor/ingest.token"),
             batch_events: 500,
             batch_secs: 2,
@@ -105,148 +125,6 @@ fn load(path: &Path) -> anyhow::Result<FileConfig> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))
-}
-
-/// The ingest body for one event: the keys `POST /api/ingest` reads.
-fn ingest_object(e: &Event) -> Value {
-    let mut o = Map::new();
-    o.insert(
-        "time".into(),
-        json!(e.time.format(&Rfc3339).unwrap_or_default()),
-    );
-    o.insert("host".into(), json!(e.host));
-    o.insert("kind".into(), json!(e.kind));
-    o.insert("message".into(), json!(e.message));
-    o.insert(
-        "severity".into(),
-        serde_json::to_value(e.severity).unwrap_or(Value::Null),
-    );
-    for (k, v) in [
-        ("src_ip", &e.src_ip),
-        ("dst_ip", &e.dst_ip),
-        ("user", &e.user),
-        ("action", &e.action),
-    ] {
-        if let Some(v) = v {
-            o.insert(k.into(), json!(v));
-        }
-    }
-    if !e.tags.is_empty() {
-        o.insert("tags".into(), json!(e.tags));
-    }
-    o.insert("fields".into(), json!(e.fields));
-    Value::Object(o)
-}
-
-struct Poster {
-    client: reqwest::Client,
-    url: String,
-    token: String,
-    cfg: SocConfig,
-    buffer: VecDeque<Value>,
-    dropped: u64,
-    sent: u64,
-}
-
-impl Poster {
-    fn new(cfg: SocConfig) -> anyhow::Result<Self> {
-        if cfg.url.is_empty() {
-            bail!("soc.url is not set");
-        }
-        let token = std::fs::read_to_string(&cfg.token_file)
-            .with_context(|| format!("reading the ingest token {}", cfg.token_file.display()))?
-            .trim()
-            .to_owned();
-        if token.is_empty() {
-            bail!(
-                "the ingest token file {} is empty",
-                cfg.token_file.display()
-            );
-        }
-        let mut b = secops_tls::client().timeout(Duration::from_secs(30));
-        if let Some(ca) = &cfg.ca_file {
-            let pem = std::fs::read(ca).with_context(|| format!("reading {}", ca.display()))?;
-            for c in reqwest::Certificate::from_pem_bundle(&pem).context("parsing the CA bundle")? {
-                b = b.add_root_certificate(c);
-            }
-        }
-        Ok(Poster {
-            client: b.build()?,
-            url: format!("{}/api/ingest", cfg.url.trim_end_matches('/')),
-            token,
-            buffer: VecDeque::new(),
-            dropped: 0,
-            sent: 0,
-            cfg,
-        })
-    }
-
-    fn push(&mut self, e: &Event) {
-        if self.buffer.len() >= self.cfg.buffer_events.max(1) {
-            self.buffer.pop_front();
-            self.dropped += 1;
-            if self.dropped.is_power_of_two() {
-                tracing::warn!(
-                    dropped = self.dropped,
-                    "event buffer full, dropping the oldest"
-                );
-            }
-        }
-        self.buffer.push_back(ingest_object(e));
-    }
-
-    /// Posts one batch. Ok(true) when something was sent.
-    fn write_status(&self) {
-        let Some(p) = &self.cfg.status_file else {
-            return;
-        };
-        let body = json!({
-            "last_sent": time::OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default(),
-            "sent": self.sent,
-        });
-        let tmp = p.with_extension("tmp");
-        if let Err(e) =
-            std::fs::write(&tmp, body.to_string()).and_then(|_| std::fs::rename(&tmp, p))
-        {
-            tracing::warn!(error = %e, file = %p.display(), "writing the status file failed");
-        }
-    }
-
-    async fn post_one(&mut self) -> anyhow::Result<bool> {
-        let n = self
-            .buffer
-            .len()
-            .min(self.cfg.batch_events.clamp(1, 10_000));
-        if n == 0 {
-            return Ok(false);
-        }
-        let body = Value::Array(self.buffer.iter().take(n).cloned().collect());
-        let resp = self
-            .client
-            .post(&self.url)
-            .bearer_auth(&self.token)
-            .json(&body)
-            .send()
-            .await
-            .context("posting to the SOC")?;
-        let status = resp.status();
-        if status.is_success() {
-            self.buffer.drain(..n);
-            self.sent += n as u64;
-            self.write_status();
-            return Ok(true);
-        }
-        let text = resp.text().await.unwrap_or_default();
-        if status == reqwest::StatusCode::BAD_REQUEST
-            || status == reqwest::StatusCode::PAYLOAD_TOO_LARGE
-        {
-            // The SOC will never take this batch; keep the rest moving.
-            self.buffer.drain(..n);
-            self.dropped += n as u64;
-            bail!("the SOC refused a batch of {n} ({status}): {text}");
-        }
-        bail!("the SOC answered {status}: {text}");
-    }
 }
 
 fn parse_time(s: Option<&str>, default: OffsetDateTime) -> anyhow::Result<OffsetDateTime> {
@@ -266,6 +144,8 @@ fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     match Cli::parse().cmd {
+        Cmd::Setup(args) => setup::setup(&args),
+        Cmd::Uninstall { purge, yes } => setup::uninstall(purge, yes),
         Cmd::Run { config } => run(load(&config)?),
         Cmd::Extract {
             config,
@@ -325,7 +205,8 @@ fn run(cfg: FileConfig) -> anyhow::Result<()> {
         .enable_all()
         .build()?;
     rt.block_on(async move {
-        let mut poster = Poster::new(cfg.soc)?;
+        let ring = cfg.sensor.ring_dir.clone();
+        let mut poster = Poster::new(cfg.soc, ring).await?;
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(65_536);
         let stop = Arc::new(AtomicBool::new(false));
         // What the edge filter left out reaches the SOC as an ndr.sensor
@@ -334,7 +215,7 @@ fn run(cfg: FileConfig) -> anyhow::Result<()> {
         let filtering = !cfg.sensor.filter.is_empty();
         let host = cfg.sensor.host();
         let handle = sensor::run_counted(cfg.sensor, tx, stop.clone(), counters.clone())?;
-        tracing::info!(url = %poster.url, "sensor running");
+        tracing::info!(url = %poster.cfg.url, "sensor running");
         let mut filter_report = tokio::time::interval(Duration::from_secs(300));
         filter_report.tick().await;
         let mut tick = tokio::time::interval(Duration::from_secs(poster.cfg.batch_secs.max(1)));
@@ -345,7 +226,7 @@ fn run(cfg: FileConfig) -> anyhow::Result<()> {
             tokio::select! {
                 e = rx.recv() => match e {
                     Some(e) => {
-                        poster.push(&e);
+                        poster.push(e);
                         if poster.buffer.len() < poster.cfg.batch_events || tokio::time::Instant::now() < retry_at {
                             continue;
                         }
@@ -358,7 +239,7 @@ fn run(cfg: FileConfig) -> anyhow::Result<()> {
                     }
                 }
                 _ = filter_report.tick(), if filtering => {
-                    poster.push(&secops_ndr::edge::stats_event(&host, &counters));
+                    poster.push(secops_ndr::edge::stats_event(&host, &counters));
                     continue;
                 }
                 _ = tokio::signal::ctrl_c() => { stop.store(true, Ordering::Relaxed); continue; }
@@ -396,9 +277,9 @@ fn run(cfg: FileConfig) -> anyhow::Result<()> {
         tracing::info!(
             packets = stats.packets,
             events = stats.events,
-            sent = poster.sent,
+            sent = poster.sent(),
             unsent = poster.buffer.len(),
-            dropped = poster.dropped + stats.events_dropped,
+            dropped = poster.dropped() + stats.events_dropped,
             kernel_drops = stats.kernel.drops,
             mode = %stats.capture_mode,
             filtered_packets = stats.filtered_packets,
@@ -459,29 +340,5 @@ mod tests {
         );
         let token = cfg.soc.token_file.as_path();
         assert!(values("ReadOnlyPaths").iter().any(|r| token.starts_with(r)));
-    }
-
-    #[test]
-    fn ingest_objects_carry_kind_fields_and_time() {
-        let mut e = Event::new("sensor", "s1", "conn");
-        e.kind = "ndr.conn".into();
-        e.src_ip = Some("10.0.0.5".into());
-        e.fields.insert("network.community_id".into(), "1:x".into());
-        let v = ingest_object(&e);
-        assert_eq!(v["kind"], "ndr.conn");
-        assert_eq!(v["fields"]["network.community_id"], "1:x");
-        assert_eq!(v["src_ip"], "10.0.0.5");
-        // The SOC's ingest reads it back into the same event.
-        let back =
-            secops_ingest::events_from_json(&Value::Array(vec![v]), OffsetDateTime::now_utc())
-                .unwrap();
-        assert_eq!(back[0].kind, "ndr.conn");
-        assert_eq!(back[0].host, "s1");
-        assert_eq!(back[0].src_ip.as_deref(), Some("10.0.0.5"));
-        assert_eq!(back[0].fields["network.community_id"], "1:x");
-        assert_eq!(
-            back[0].time,
-            e.time.replace_nanosecond(e.time.nanosecond()).unwrap()
-        );
     }
 }

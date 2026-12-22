@@ -7,14 +7,15 @@ use std::sync::{Arc, OnceLock};
 use anyhow::Context;
 use windows::Win32::Foundation::{ERROR_SERVICE_DOES_NOT_EXIST, NO_ERROR};
 use windows::Win32::System::Services::{
-    ChangeServiceConfig2W, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
-    OpenSCManagerW, OpenServiceW, RegisterServiceCtrlHandlerExW, SC_ACTION, SC_ACTION_RESTART,
-    SC_HANDLE, SC_MANAGER_ALL_ACCESS, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP,
-    SERVICE_ALL_ACCESS, SERVICE_AUTO_START, SERVICE_CONFIG_DESCRIPTION,
-    SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SHUTDOWN,
-    SERVICE_CONTROL_STOP, SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW,
-    SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_CURRENT_STATE,
-    SERVICE_STATUS_HANDLE, SERVICE_STOP_PENDING, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW,
+    ChangeServiceConfig2W, ChangeServiceConfigW, CloseServiceHandle, ControlService,
+    CreateServiceW, DeleteService, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx,
+    RegisterServiceCtrlHandlerExW, SC_ACTION, SC_ACTION_RESTART, SC_HANDLE, SC_MANAGER_ALL_ACCESS,
+    SC_STATUS_PROCESS_INFO, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_ALL_ACCESS,
+    SERVICE_AUTO_START, SERVICE_CONFIG_DESCRIPTION, SERVICE_CONFIG_FAILURE_ACTIONS,
+    SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP,
+    SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW, SERVICE_RUNNING,
+    SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_CURRENT_STATE, SERVICE_STATUS_HANDLE,
+    SERVICE_STATUS_PROCESS, SERVICE_STOP_PENDING, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW,
     SERVICE_WIN32_OWN_PROCESS, SetServiceStatus, StartServiceCtrlDispatcherW, StartServiceW,
 };
 use windows::core::{PCWSTR, PWSTR};
@@ -33,15 +34,55 @@ impl Drop for Sc {
     }
 }
 
+/// The Service Control Manager; only an administrator gets it.
 fn scm() -> anyhow::Result<Sc> {
     // SAFETY: plain call; the handle is closed on drop.
     unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ALL_ACCESS) }
         .map(Sc)
-        .context("opening the Service Control Manager (run as Administrator)")
+        .context("this needs an administrator: right-click Start, open Terminal (Admin) or PowerShell (Admin), and run it there")
 }
 
-/// Creates the service for `exe` with `config`, set to start at boot and to
-/// restart after a crash, and starts it.
+fn open(m: &Sc) -> anyhow::Result<Option<Sc>> {
+    let name = wide(SERVICE_NAME);
+    // SAFETY: the name outlives the call; the handle is closed on drop.
+    match unsafe { OpenServiceW(m.0, PCWSTR(name.as_ptr()), SERVICE_ALL_ACCESS) } {
+        Ok(s) => Ok(Some(Sc(s))),
+        Err(e) if e.code() == ERROR_SERVICE_DOES_NOT_EXIST.to_hresult() => Ok(None),
+        Err(e) => Err(e).context("opening the service"),
+    }
+}
+
+/// Whether the service is there. Fails for anyone but an administrator.
+pub fn installed() -> anyhow::Result<bool> {
+    Ok(open(&scm()?)?.is_some())
+}
+
+fn status(svc: &Sc) -> anyhow::Result<SERVICE_STATUS_PROCESS> {
+    let mut st = SERVICE_STATUS_PROCESS::default();
+    let mut need = 0;
+    // SAFETY: the slice covers exactly the plain structure it is read into.
+    unsafe {
+        let buf = std::slice::from_raw_parts_mut(
+            (&raw mut st).cast::<u8>(),
+            size_of::<SERVICE_STATUS_PROCESS>(),
+        );
+        QueryServiceStatusEx(svc.0, SC_STATUS_PROCESS_INFO, Some(buf), &mut need)
+            .context("asking for the service's state")?;
+    }
+    Ok(st)
+}
+
+/// The running service's process, or `None` while it does not run.
+pub fn process() -> anyhow::Result<Option<u32>> {
+    let Some(svc) = open(&scm()?)? else {
+        return Ok(None);
+    };
+    let st = status(&svc)?;
+    Ok((st.dwCurrentState == SERVICE_RUNNING).then_some(st.dwProcessId))
+}
+
+/// Makes the service run `exe` with `config` at every start of Windows and again after a
+/// crash. One that is there already is given the same settings.
 pub fn install(exe: &std::path::Path, config: &std::path::Path) -> anyhow::Result<()> {
     let m = scm()?;
     let name = wide(SERVICE_NAME);
@@ -51,25 +92,44 @@ pub fn install(exe: &std::path::Path, config: &std::path::Path) -> anyhow::Resul
         exe.display(),
         config.display()
     ));
+    let there = open(&m)?;
     // SAFETY: the wide buffers outlive the calls; handles are closed on drop.
     unsafe {
-        let svc = CreateServiceW(
-            m.0,
-            PCWSTR(name.as_ptr()),
-            PCWSTR(display.as_ptr()),
-            SERVICE_ALL_ACCESS,
-            SERVICE_WIN32_OWN_PROCESS,
-            SERVICE_AUTO_START,
-            SERVICE_ERROR_NORMAL,
-            PCWSTR(bin.as_ptr()),
-            PCWSTR::null(),
-            None,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            PCWSTR::null(),
-        )
-        .context("creating the service")?;
-        let svc = Sc(svc);
+        let svc = match there {
+            Some(svc) => {
+                ChangeServiceConfigW(
+                    svc.0,
+                    SERVICE_WIN32_OWN_PROCESS,
+                    SERVICE_AUTO_START,
+                    SERVICE_ERROR_NORMAL,
+                    PCWSTR(bin.as_ptr()),
+                    PCWSTR::null(),
+                    None,
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    PCWSTR(display.as_ptr()),
+                )
+                .context("changing the service")?;
+                svc
+            }
+            None => Sc(CreateServiceW(
+                m.0,
+                PCWSTR(name.as_ptr()),
+                PCWSTR(display.as_ptr()),
+                SERVICE_ALL_ACCESS,
+                SERVICE_WIN32_OWN_PROCESS,
+                SERVICE_AUTO_START,
+                SERVICE_ERROR_NORMAL,
+                PCWSTR(bin.as_ptr()),
+                PCWSTR::null(),
+                None,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                PCWSTR::null(),
+            )
+            .context("creating the service (if it was just removed, close the Services window and try again)")?),
+        };
         let mut text = wide(
             "Sends this host's security telemetry to the airgap-secops SOC server and carries out its response actions.",
         );
@@ -81,20 +141,10 @@ pub fn install(exe: &std::path::Path, config: &std::path::Path) -> anyhow::Resul
             SERVICE_CONFIG_DESCRIPTION,
             Some((&raw const desc).cast()),
         );
-        let mut actions = [
-            SC_ACTION {
-                Type: SC_ACTION_RESTART,
-                Delay: 5_000,
-            },
-            SC_ACTION {
-                Type: SC_ACTION_RESTART,
-                Delay: 30_000,
-            },
-            SC_ACTION {
-                Type: SC_ACTION_RESTART,
-                Delay: 60_000,
-            },
-        ];
+        let mut actions = [5_000, 30_000, 60_000].map(|delay| SC_ACTION {
+            Type: SC_ACTION_RESTART,
+            Delay: delay,
+        });
         let failure = SERVICE_FAILURE_ACTIONSW {
             dwResetPeriod: 86_400,
             lpRebootMsg: PWSTR::null(),
@@ -107,27 +157,44 @@ pub fn install(exe: &std::path::Path, config: &std::path::Path) -> anyhow::Resul
             SERVICE_CONFIG_FAILURE_ACTIONS,
             Some((&raw const failure).cast()),
         );
-        StartServiceW(svc.0, None).context("starting the service")?;
     }
     Ok(())
 }
 
-/// Stops and deletes the service. A service that is not there is fine.
-pub fn uninstall() -> anyhow::Result<bool> {
-    let m = scm()?;
-    let name = wide(SERVICE_NAME);
-    // SAFETY: as in install.
-    unsafe {
-        let svc = match OpenServiceW(m.0, PCWSTR(name.as_ptr()), SERVICE_ALL_ACCESS) {
-            Ok(s) => Sc(s),
-            Err(e) if e.code() == ERROR_SERVICE_DOES_NOT_EXIST.to_hresult() => return Ok(false),
-            Err(e) => return Err(e).context("opening the service"),
-        };
-        let mut st = SERVICE_STATUS::default();
-        let _ = ControlService(svc.0, SERVICE_CONTROL_STOP, &mut st);
-        DeleteService(svc.0).context("deleting the service")?;
+pub fn start() -> anyhow::Result<()> {
+    let svc = open(&scm()?)?.context("the service is not installed")?;
+    // SAFETY: the handle is open.
+    unsafe { StartServiceW(svc.0, None) }.context("starting the service")
+}
+
+/// Stops the service and waits until its process has ended. One that is not there, or does
+/// not run, is fine.
+pub fn stop() -> anyhow::Result<()> {
+    let Some(svc) = open(&scm()?)? else {
+        return Ok(());
+    };
+    let mut st = SERVICE_STATUS::default();
+    // SAFETY: the handle is open. Stopping a stopped service fails, which the wait settles.
+    let _ = unsafe { ControlService(svc.0, SERVICE_CONTROL_STOP, &mut st) };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while status(&svc)?.dwCurrentState != SERVICE_STOPPED {
+        if std::time::Instant::now() > until {
+            anyhow::bail!(
+                "the airgap-agent service did not stop within a minute; restart Windows and try again"
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
     }
-    Ok(true)
+    Ok(())
+}
+
+/// Deletes the stopped service.
+pub fn delete() -> anyhow::Result<()> {
+    if let Some(svc) = open(&scm()?)? {
+        // SAFETY: the handle is open.
+        unsafe { DeleteService(svc.0) }.context("deleting the service")?;
+    }
+    Ok(())
 }
 
 /// How the service was asked to stop: `true` for a system shutdown.

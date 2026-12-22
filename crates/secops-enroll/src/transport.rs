@@ -3,7 +3,8 @@
 //! it while isolation blocks DNS.
 
 use std::io::Write;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
 use std::sync::RwLock;
 use std::time::Duration;
 
@@ -13,8 +14,7 @@ use secops_core::agent::{
     AUTH_SCHEME, CommandResult, EnrollRequest, EnrollResponse, Heartbeat, HeartbeatResponse, Policy,
 };
 use serde::de::DeserializeOwned;
-
-use crate::config::AgentConfig;
+use serde_json::Value;
 
 /// An HTTP status the server answered with.
 #[derive(Debug)]
@@ -32,16 +32,62 @@ pub fn status_of(e: &anyhow::Error) -> Option<u16> {
     e.downcast_ref::<HttpError>().map(|h| h.0)
 }
 
+/// A server's address, checked: HTTPS and a host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Server {
+    /// `https://host:port`, without a trailing slash.
+    pub url: String,
+    pub host: String,
+    pub port: u16,
+}
+
+impl Server {
+    pub fn parse(url: &str) -> anyhow::Result<Server> {
+        let u = reqwest::Url::parse(url.trim()).with_context(|| {
+            format!("{url:?} is not an address like https://secops.example:8443")
+        })?;
+        if u.scheme() != "https" {
+            bail!("the server address must start with https://; nothing is sent in clear text");
+        }
+        let host = u.host_str().unwrap_or_default();
+        if host.is_empty() {
+            bail!("the server address has no host name");
+        }
+        Ok(Server {
+            url: u.as_str().trim_end_matches('/').to_owned(),
+            host: host.trim_matches(['[', ']']).to_owned(),
+            port: u.port_or_known_default().unwrap_or(443),
+        })
+    }
+
+    pub async fn addresses(&self) -> std::io::Result<Vec<SocketAddr>> {
+        if let Ok(ip) = self.host.parse::<IpAddr>() {
+            return Ok(vec![SocketAddr::new(ip, self.port)]);
+        }
+        let found = tokio::net::lookup_host((self.host.as_str(), self.port)).await?;
+        Ok(found.collect())
+    }
+}
+
+/// The certificates of a PEM file; one at least.
+pub fn certificates(pem: &[u8]) -> anyhow::Result<Vec<reqwest::Certificate>> {
+    let found = reqwest::Certificate::from_pem_bundle(pem).unwrap_or_default();
+    if found.is_empty() {
+        bail!("it is not a PEM certificate");
+    }
+    Ok(found)
+}
+
 pub struct Transport {
-    base: String,
-    host: String,
-    ca: Option<reqwest::Certificate>,
+    pub server: Server,
+    /// The only CAs trusted; the public roots when there are none.
+    ca: Vec<reqwest::Certificate>,
     client: RwLock<reqwest::Client>,
     auth: RwLock<Option<String>>,
 }
 
 fn build(
-    ca: Option<&reqwest::Certificate>,
+    ca: &[reqwest::Certificate],
     pin: Option<(&str, &[SocketAddr])>,
 ) -> anyhow::Result<reqwest::Client> {
     let mut b = secops_tls::client()
@@ -49,10 +95,11 @@ fn build(
         .timeout(Duration::from_secs(300))
         .user_agent(concat!("airgap-agent/", env!("CARGO_PKG_VERSION")))
         .https_only(true);
-    if let Some(ca) = ca {
-        b = b
-            .tls_built_in_root_certs(false)
-            .add_root_certificate(ca.clone());
+    if !ca.is_empty() {
+        b = b.tls_built_in_root_certs(false);
+    }
+    for c in ca {
+        b = b.add_root_certificate(c.clone());
     }
     if let Some((host, addrs)) = pin {
         b = b.resolve_to_addrs(host, addrs);
@@ -61,25 +108,24 @@ fn build(
 }
 
 impl Transport {
-    pub fn new(cfg: &AgentConfig) -> anyhow::Result<Transport> {
-        let ca = match &cfg.ca_file {
-            Some(p) => {
-                let pem = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;
-                Some(
-                    reqwest::Certificate::from_pem(&pem)
-                        .context("ca_file is not a PEM certificate")?,
-                )
-            }
-            None => None,
-        };
-        let client = build(ca.as_ref(), None)?;
+    /// `ca`: the PEM certificates the server's must chain to.
+    pub fn new(server: Server, ca: Option<&[u8]>) -> anyhow::Result<Transport> {
+        let ca = ca.map(certificates).transpose()?.unwrap_or_default();
+        let client = build(&ca, None)?;
         Ok(Transport {
-            base: cfg.server_url.trim_end_matches('/').to_owned(),
-            host: cfg.server_host_port().0,
+            server,
             ca,
             client: RwLock::new(client),
             auth: RwLock::new(None),
         })
+    }
+
+    pub fn open(server: Server, ca_file: Option<&Path>) -> anyhow::Result<Transport> {
+        let Some(p) = ca_file else {
+            return Self::new(server, None);
+        };
+        let pem = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        Self::new(server, Some(&pem)).with_context(|| format!("using {}", p.display()))
     }
 
     pub fn set_identity(&self, agent_id: &str, secret: &str) {
@@ -87,10 +133,18 @@ impl Transport {
             Some(format!("{AUTH_SCHEME} {agent_id}:{secret}"));
     }
 
+    /// The server's addresses now; none, with a line in the log, when its name does not resolve.
+    pub async fn addresses(&self) -> Vec<SocketAddr> {
+        self.server.addresses().await.unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "resolving the SOC server failed");
+            Vec::new()
+        })
+    }
+
     /// Pins the server's host name to these addresses (isolation), or
     /// returns to normal resolution with `None`.
     pub fn pin(&self, addrs: Option<&[SocketAddr]>) -> anyhow::Result<()> {
-        let c = build(self.ca.as_ref(), addrs.map(|a| (self.host.as_str(), a)))?;
+        let c = build(&self.ca, addrs.map(|a| (self.server.host.as_str(), a)))?;
         *self.client.write().unwrap_or_else(|e| e.into_inner()) = c;
         Ok(())
     }
@@ -105,7 +159,7 @@ impl Transport {
     fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         let mut r = self
             .client()
-            .request(method, format!("{}{path}", self.base));
+            .request(method, format!("{}{path}", self.server.url));
         if let Some(a) = self.auth.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
             r = r.header(reqwest::header::AUTHORIZATION, a);
         }
@@ -117,7 +171,7 @@ impl Transport {
         let status = resp.status();
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
-            let msg = serde_json::from_str::<serde_json::Value>(&body)
+            let msg = serde_json::from_str::<Value>(&body)
                 .ok()
                 .and_then(|v| v["error"].as_str().map(str::to_owned))
                 .unwrap_or_else(|| body.chars().take(200).collect());
@@ -150,7 +204,7 @@ impl Transport {
     }
 
     pub async fn policy(&self) -> anyhow::Result<(Policy, String)> {
-        let mut v: serde_json::Value =
+        let mut v: Value =
             Self::send(self.request(reqwest::Method::GET, "/api/agent/policy")).await?;
         let version = v["policy_version"].as_str().unwrap_or_default().to_owned();
         if let Some(o) = v.as_object_mut() {
@@ -159,7 +213,7 @@ impl Transport {
         Ok((serde_json::from_value(v)?, version))
     }
 
-    pub async fn events(&self, events: &[Event]) -> anyhow::Result<serde_json::Value> {
+    pub async fn events(&self, events: &[Event]) -> anyhow::Result<Value> {
         let body = Self::gzip_json(&events)?;
         Self::send(
             self.request(reqwest::Method::POST, "/api/agent/events")
@@ -170,7 +224,7 @@ impl Transport {
         .await
     }
 
-    pub async fn result(&self, id: &str, r: &CommandResult) -> anyhow::Result<serde_json::Value> {
+    async fn result(&self, id: &str, r: &CommandResult) -> anyhow::Result<Value> {
         Self::send(
             self.request(
                 reqwest::Method::POST,
@@ -179,6 +233,38 @@ impl Transport {
             .json(r),
         )
         .await
+    }
+
+    /// Delivers what a command came to: its file first, then the result, retried for a few
+    /// minutes; the server expires the command after that anyway.
+    pub async fn answer(&self, id: &str, ok: bool, mut output: Value, file: Option<Vec<u8>>) {
+        let mut status = if ok { "done" } else { "failed" };
+        if let Some(data) = file {
+            match self.upload(id, data).await {
+                Ok(file) => output["file"] = file,
+                Err(e) => {
+                    status = "failed";
+                    output["error"] = format!("the result file did not upload: {e}").into();
+                }
+            }
+        }
+        let result = CommandResult {
+            status: status.into(),
+            output,
+        };
+        for attempt in 0..10 {
+            match self.result(id, &result).await {
+                Ok(_) => return,
+                Err(e) if matches!(status_of(&e), Some(404 | 409)) => {
+                    tracing::warn!(command = %id, error = %e, "the server no longer wants this result");
+                    return;
+                }
+                Err(e) => {
+                    tracing::warn!(command = %id, attempt, error = %e, "sending the result failed");
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                }
+            }
+        }
     }
 
     pub async fn get_json<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<T> {
@@ -203,12 +289,12 @@ impl Transport {
     }
 
     pub async fn post_json<T: serde::Serialize>(&self, path: &str, body: &T) -> anyhow::Result<()> {
-        Self::send::<serde_json::Value>(self.request(reqwest::Method::POST, path).json(body))
+        Self::send::<Value>(self.request(reqwest::Method::POST, path).json(body))
             .await
             .map(|_| ())
     }
 
-    pub async fn upload(&self, id: &str, data: Vec<u8>) -> anyhow::Result<serde_json::Value> {
+    async fn upload(&self, id: &str, data: Vec<u8>) -> anyhow::Result<Value> {
         Self::send(
             self.request(reqwest::Method::PUT, &format!("/api/agent/files/{id}"))
                 .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")

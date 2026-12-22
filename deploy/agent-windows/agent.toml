@@ -1,5 +1,5 @@
 # airgap-agent configuration for Windows. Installed as
-# C:\ProgramData\airgap-agent\agent.toml; install.ps1 limits that folder to
+# C:\ProgramData\airgap-agent\agent.toml; the installer limits that folder to
 # SYSTEM and Administrators. Paths are TOML literal strings ('...'), so
 # backslashes need no escaping.
 

@@ -12,7 +12,8 @@ use time::OffsetDateTime;
 
 use super::{Env, Sink};
 use crate::events::rfc3339;
-use crate::proc::{PasswdEntry, os_release, parse_passwd};
+use crate::proc::{PasswdEntry, parse_passwd};
+use secops_enroll::linux::os_release;
 
 /// Text files the tables read are capped; a hunt must not swallow a huge file.
 const TEXT_CAP: u64 = 4 * 1024 * 1024;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tableHTML } from '../../ui/ui.js';
-import { isWindows, osIcon, channelRates, channelTable, installCommand, pickInstallers, installerTable, eventName, winlogView } from '../../ui/winlog.js';
+import { isWindows, osIcon, channelRates, channelTable, eventName, winlogView } from '../../ui/winlog.js';
 
 const win = {
   os: 'Windows 11 Pro 23H2', uptime_s: 600,
@@ -20,35 +20,6 @@ test('the OS mark and per-channel rates come from the heartbeat', () => {
   assert.match(t, />300</);
   assert.match(t, /t-bad">not enabled/);
   assert.match(channelTable({ os: 'Windows', stats: {} }, tableHTML), /not reported any event log channel/);
-});
-
-test('the install command pins each download to its SHA-256 and never puts the token on a command line', () => {
-  const list = [
-    { name: 'airgap-agent.exe', platform: 'windows', size: 10, sha256: 'ab'.repeat(32) },
-    { name: 'ca.pem', platform: 'any', size: 5, sha256: 'cd'.repeat(32) },
-    { name: 'airgap-agent', platform: 'linux', size: 9, sha256: 'ef'.repeat(32) },
-  ];
-  const { exe, ca } = pickInstallers(list);
-  assert.equal(exe.name, 'airgap-agent.exe');
-  assert.equal(ca.name, 'ca.pem');
-  const c = installCommand({ server: 'https://soc.example:8443', exe, ca, token: "tok'en" });
-  assert.match(c, /\$s='https:\/\/soc\.example:8443'/);
-  assert.match(c, new RegExp(`-ne '${'ab'.repeat(32)}'`));
-  assert.match(c, new RegExp(`-ne '${'cd'.repeat(32)}'`));
-  assert.match(c, /\$env:AIRGAP_ENROLL_TOKEN='tok''en'/, 'a quote in the token is doubled');
-  assert.match(c, /install --server-url \$s --ca-file "\$d\\ca\.pem"/);
-  assert.ok(!/install[^;]*tok/.test(c), 'the token is not an argument');
-  // The certificate check is off only around the two downloads, and back on after.
-  assert.match(c, /ServerCertificateValidationCallback=\{\$true\}; try\{.*\}finally\{\[Net\.ServicePointManager\]::ServerCertificateValidationCallback=\$null\}/);
-  assert.ok(c.indexOf('Get-FileHash') > c.indexOf('finally'), 'hashes are checked after the download');
-  assert.ok(c.indexOf('Get-FileHash') < c.indexOf(' install '), 'and before anything runs');
-  const plain = installCommand({ server: 'https://soc', exe, token: '' });
-  assert.ok(!plain.includes('ServerCertificateValidationCallback'), 'with no private CA the system store decides');
-  assert.match(plain, /PASTE-TOKEN-HERE/);
-  assert.deepEqual(pickInstallers([]), { exe: undefined, ca: undefined });
-  const t = installerTable(list, tableHTML);
-  assert.match(t, /href="\/api\/agent\/installers\/airgap-agent\.exe" download/);
-  assert.match(installerTable([], tableHTML), /agent-installers folder/);
 });
 
 test('a Windows record reads as its channel, id and data fields', () => {

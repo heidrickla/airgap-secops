@@ -129,7 +129,9 @@ fn verify(probe: &Probe) -> Result<()> {
     );
     println!("\nReady. HTTPS, sign-in page, administrator, database and event storage checked.");
     probe.describe();
-    println!("After signing in, open Sources to check your log inputs.");
+    println!(
+        "After signing in, open Sources to check your log inputs, or Endpoints to add a computer."
+    );
     Ok(())
 }
 
@@ -230,9 +232,14 @@ fn change_https(old: &str, cfg: &Config, needs_admin: bool) -> Result<()> {
             return Ok(());
         }
         first_admin(&name, &pass)?;
-    } else if !prompt::confirm("Apply HTTPS changes?")? {
-        println!("Cancelled. No changes made.");
-        return Ok(());
+    } else {
+        println!(
+            "Computers you added trust only the CA of the certificate you had, and a generated certificate has a new CA. Afterward, paste a new command from Endpoints on each of them."
+        );
+        if !prompt::confirm("Apply HTTPS changes?")? {
+            println!("Cancelled. No changes made.");
+            return Ok(());
+        }
     }
     let dir = system::store_pair(&pair)?;
     update(old, &settings(doc, &address, &dir)?, &probe)

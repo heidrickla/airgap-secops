@@ -237,7 +237,11 @@ impl AgentFleet for PlaybookFleet {
             .fleet
             .agents_on_host(host, OffsetDateTime::now_utc())
             .map_err(|e| e.to_string())?;
-        Ok(agents.into_iter().map(|a| a.id).collect())
+        Ok(agents
+            .into_iter()
+            .filter(|a| !a.sensor)
+            .map(|a| a.id)
+            .collect())
     }
 
     fn queue(

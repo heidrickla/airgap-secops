@@ -51,10 +51,6 @@ impl Outcome {
             events: Vec::new(),
         }
     }
-
-    pub fn status(&self) -> &'static str {
-        if self.ok { "done" } else { "failed" }
-    }
 }
 
 /// A running process as the host reports it.

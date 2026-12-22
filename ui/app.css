@@ -233,3 +233,4 @@ svg.geo-map a:focus{outline:none}
 .os-icon{vertical-align:-2px;margin-right:var(--sp-1)}
 .winlog .kv>span{text-transform:none;letter-spacing:normal}
 .winlog h4{margin:var(--sp-2) 0 0}
+#add li .field,#add li .btns{margin-top:var(--sp-2)}

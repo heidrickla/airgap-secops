@@ -1,5 +1,6 @@
 //! Host facts for enrollment.
 
+use secops_enroll::Host;
 use windows::Win32::System::SystemInformation::{
     ComputerNameDnsFullyQualified, ComputerNameDnsHostname, GetComputerNameExW,
 };
@@ -21,21 +22,23 @@ fn computer_name(full: bool) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// `(hostname, machine_id, os, kernel)`, as the Linux agent reports them:
-/// the DNS host name, the MachineGuid, the Windows edition and the build.
-pub fn host_facts(reg: &dyn Registry) -> (String, String, String, String) {
-    let host = computer_name(false)
-        .or_else(|| computer_name(true))
-        .unwrap_or_else(|| "unknown".into());
-    let machine_id = reg
-        .value("HKLM\\SOFTWARE\\Microsoft\\Cryptography", "MachineGuid")
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-        .replace('-', "");
+/// As the Linux agent reports it: the DNS host name, the MachineGuid, the Windows edition and
+/// the build.
+pub fn host(reg: &dyn Registry) -> Host {
     let os = os_info(reg);
-    let name = match os.display_version {
-        Some(d) => format!("{} {d}", os.name),
-        None => os.name,
-    };
-    (host, machine_id, name, os.build)
+    Host {
+        hostname: computer_name(false)
+            .or_else(|| computer_name(true))
+            .unwrap_or_else(|| "unknown".into()),
+        machine_id: reg
+            .value("HKLM\\SOFTWARE\\Microsoft\\Cryptography", "MachineGuid")
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .replace('-', ""),
+        os: match os.display_version {
+            Some(d) => format!("{} {d}", os.name),
+            None => os.name,
+        },
+        kernel: os.build,
+    }
 }

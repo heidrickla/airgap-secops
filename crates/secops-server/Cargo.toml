@@ -67,9 +67,10 @@ tower-http.workspace = true
 libc.workspace = true
 tempfile.workspace = true
 x509-parser.workspace = true
-rpassword = "7.5"
-zeroize = "1"
-toml_edit = "0.25"
+rpassword.workspace = true
+zeroize.workspace = true
+toml_edit.workspace = true
+webpki-roots.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

@@ -21,18 +21,20 @@ The toolchain is Rust 1.100.1 with the 2024 edition, pinned in `rust-toolchain.t
 | `secops-intel`, `secops-geo`, `secops-crown`, `secops-deceive` | Threat intelligence, geolocation, high-value log sources, decoys |
 | `secops-contain`, `secops-analyst`, `secops-integrity`, `secops-update` | UniFi containment, the local AI analyst, tamper evidence, patching |
 | `secops-tls` | The TLS provider every connection shares: AWS-LC, preferring X25519MLKEM768 |
+| `secops-enroll` | How a computer joins a server and stays signed in: the transport, the identity and the guided install that `airgap-agent` and `airgap-sensor` share |
 | `secops-server`, `secops-agent` | The `airgap-secops` server with its HTTP API; the `airgap-agent` binary |
+| `vendor/guided-setup` | A copy of the setup library for systemd hosts; `vendor.sh check` in it proves the copy unchanged |
 
 The `airgap-sensor` binary is built from `secops-ndr`, and `airgap-update` and `airgap-bundle` from `secops-update` with its `helper` feature. The web UI is static files in `ui/` with no build step.
 
 ## Build the Linux packages
 
-Build from the root of a clean Git checkout. The Debian packager uses `git ls-files` to include only versioned UI, rules and playbooks. It needs binutils and dpkg. Build the portable server using cargo-zigbuild and Zig. Remap the home, checkout and target directories so generated code uses neutral paths in error messages. The packager rejects binaries that still contain personal home directories.
+Build from the root of a clean Git checkout. The server's package carries the agent and sensor for every kind of computer it can add, so `packaging/build.sh` builds six programs. It needs cargo-zigbuild with Zig, nasm and the `aarch64-unknown-linux-gnu` and `x86_64-pc-windows-gnu` targets. It maps the home, checkout and target directories to neutral paths, which `packaging/debian.sh` checks along with each program's version, processor and glibc. The packager uses `git ls-files` to include only versioned UI, rules and playbooks, and needs binutils and dpkg.
 
 ```bash
-RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/src/airgap-secops --remap-path-prefix=$PWD/target=/build/target" \
-  CARGO_PROFILE_RELEASE_STRIP=symbols cargo zigbuild --locked --release -p secops-server --target x86_64-unknown-linux-gnu.2.35
-bash packaging/debian.sh target/x86_64-unknown-linux-gnu/release/airgap-secops dist
+rustup target add aarch64-unknown-linux-gnu x86_64-pc-windows-gnu
+packaging/build.sh dist/programs
+packaging/debian.sh dist/programs dist
 ```
 
 To build the Arch package, bring the Debian package, its adjacent checksum and the packaging script to an Arch environment with base-devel. Run as an ordinary user.

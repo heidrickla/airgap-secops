@@ -835,7 +835,7 @@ async fn edge(State(app): State<Arc<App>>, _a: Auth) -> ApiResult<Response> {
             .list_agents(now)
             .map_err(edr_error)?
             .into_iter()
-            .filter(|a| !a.revoked)
+            .filter(|a| !a.revoked && !a.sensor)
             .map(|a| {
                 let counters: BTreeMap<String, u64> = a.stats["collectors"]
                     .as_object()

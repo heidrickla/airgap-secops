@@ -2,7 +2,9 @@
 
 use crate::{EdrError, Fleet, Result, from_secs, random_secret, rfc3339, secs, sha256_hex};
 use rusqlite::{OptionalExtension, params};
-use secops_core::agent::{EnrollRequest, EnrollResponse, Heartbeat, HeartbeatResponse};
+use secops_core::agent::{
+    EnrollRequest, EnrollResponse, Heartbeat, HeartbeatResponse, SENSOR_SUFFIX,
+};
 use secops_core::{Event, Severity};
 use serde::Serialize;
 use serde_json::Value;
@@ -33,6 +35,9 @@ pub struct AgentInfo {
     pub uptime_s: u64,
     pub stats: Value,
     pub revoked: bool,
+    /// A network sensor (`airgap-sensor`), not an endpoint agent: it answers only `pcap`, and
+    /// takes no hunts, playbook actions or agent updates.
+    pub sensor: bool,
 }
 
 /// The caller of an `/api/agent/*` route, once its secret checked out.
@@ -57,10 +62,12 @@ impl Fleet {
     fn agent_row(&self, r: &rusqlite::Row<'_>, now: OffsetDateTime) -> rusqlite::Result<AgentInfo> {
         let last_seen = from_secs(r.get(7)?);
         let stats: String = r.get(13)?;
+        let machine_id: String = r.get(2)?;
         Ok(AgentInfo {
             id: r.get(0)?,
             hostname: r.get(1)?,
-            machine_id: r.get(2)?,
+            sensor: machine_id.ends_with(SENSOR_SUFFIX),
+            machine_id,
             os: r.get(3)?,
             kernel: r.get(4)?,
             version: r.get(5)?,

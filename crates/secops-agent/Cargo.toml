@@ -10,21 +10,18 @@ name = "airgap-agent"
 path = "src/main.rs"
 
 [dependencies]
-secops-tls.workspace = true
 secops-core.workspace = true
-secops-ndr.workspace = true
-secops-emulate = { path = "../secops-emulate" }
-secops-update = { path = "../secops-update", default-features = false }
+secops-enroll.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+toml_edit.workspace = true
 time.workspace = true
 uuid.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 reqwest.workspace = true
-flate2.workspace = true
 sha2.workspace = true
 hex.workspace = true
 regex.workspace = true
@@ -32,11 +29,17 @@ anyhow.workspace = true
 clap.workspace = true
 libc.workspace = true
 yara-x.workspace = true
-ring.workspace = true
 base64.workspace = true
-secops-hunt = { path = "../secops-hunt" }
 secops-winlog = { path = "../secops-winlog" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ring.workspace = true
+secops-ndr.workspace = true
+secops-emulate = { path = "../secops-emulate" }
+secops-update = { path = "../secops-update", default-features = false }
+secops-hunt = { path = "../secops-hunt" }
+guided-setup.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

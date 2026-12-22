@@ -443,6 +443,58 @@ pub fn extract(
     crate::ring::extract(ring_dir, community_id, from, to, out)
 }
 
+/// Largest pcap one command returns; the server caps uploads too.
+const FLOW_MAX_BYTES: usize = 128 * 1024 * 1024;
+
+/// Copies into a vector and refuses to grow it past the limit.
+struct Capped(Vec<u8>);
+
+impl Write for Capped {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.0.len() + data.len() > FLOW_MAX_BYTES {
+            return Err(io::Error::other(format!(
+                "the flow's packets exceed {} MiB; narrow the time range",
+                FLOW_MAX_BYTES >> 20
+            )));
+        }
+        self.0.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// One flow's packets out of the ring, as a `pcap` command returns them.
+pub fn flow(
+    ring_dir: &Path,
+    community_id: &str,
+    from: OffsetDateTime,
+    to: OffsetDateTime,
+) -> io::Result<Vec<u8>> {
+    if to < from {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the time range ends before it starts",
+        ));
+    }
+    let mut out = Capped(Vec::new());
+    let st = extract(ring_dir, community_id, from, to, &mut out).map_err(|e| match e {
+        NdrError::Io(e) => e,
+        other => io::Error::other(other.to_string()),
+    })?;
+    if st.packets == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!(
+                "the packet ring holds no packets of {community_id} in that time; they may have rotated out"
+            ),
+        ));
+    }
+    Ok(out.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

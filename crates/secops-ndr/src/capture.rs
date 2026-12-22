@@ -154,6 +154,19 @@ mod linux {
         }
     }
 
+    fn ifreq(interface: &str) -> libc::ifreq {
+        // SAFETY: ifreq is plain data; the name is copied in bounded.
+        let mut req: libc::ifreq = unsafe { std::mem::zeroed() };
+        for (d, s) in req
+            .ifr_name
+            .iter_mut()
+            .zip(interface.bytes().take(libc::IFNAMSIZ - 1))
+        {
+            *d = s as libc::c_char;
+        }
+        req
+    }
+
     impl LiveCapture {
         pub fn open(cfg: &CaptureConfig) -> Result<Self, NdrError> {
             let name = CString::new(cfg.interface.as_str())
@@ -186,6 +199,7 @@ mod linux {
                 linktype: LINKTYPE_ETHERNET,
                 totals: KernelStats::default(),
             };
+            cap.bring_up(&cfg.interface)?;
             cap.linktype = cap.hw_linktype(&cfg.interface);
             cap.ring = cap.setup_ring(cfg);
             // SAFETY: sockaddr_ll is plain data; zeroed is a valid start.
@@ -221,16 +235,27 @@ mod linux {
             Ok(cap)
         }
 
-        fn hw_linktype(&self, interface: &str) -> u32 {
-            // SAFETY: ifreq is plain data; the name is copied in bounded.
-            let mut req: libc::ifreq = unsafe { std::mem::zeroed() };
-            for (d, s) in req
-                .ifr_name
-                .iter_mut()
-                .zip(interface.bytes().take(libc::IFNAMSIZ - 1))
-            {
-                *d = s as libc::c_char;
+        /// Nothing else brings up a port that only receives a mirror: no address is set for it.
+        fn bring_up(&self, interface: &str) -> Result<(), NdrError> {
+            let mut req = ifreq(interface);
+            // SAFETY: SIOCGIFFLAGS fills ifru_flags, which SIOCSIFFLAGS then reads.
+            let ok = unsafe {
+                libc::ioctl(self.fd, libc::SIOCGIFFLAGS, &mut req) == 0 && {
+                    let up = libc::IFF_UP as libc::c_short;
+                    let was = req.ifr_ifru.ifru_flags;
+                    req.ifr_ifru.ifru_flags = was | up;
+                    was & up != 0 || libc::ioctl(self.fd, libc::SIOCSIFFLAGS, &req) == 0
+                }
+            };
+            if ok {
+                Ok(())
+            } else {
+                Err(os_err("bringing the interface up (needs CAP_NET_ADMIN)"))
             }
+        }
+
+        fn hw_linktype(&self, interface: &str) -> u32 {
+            let mut req = ifreq(interface);
             // SAFETY: SIOCGIFHWADDR fills req.ifr_ifru.ifru_hwaddr.
             let rc = unsafe { libc::ioctl(self.fd, libc::SIOCGIFHWADDR, &mut req) };
             if rc != 0 {

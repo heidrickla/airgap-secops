@@ -7,6 +7,7 @@
 #[cfg(not(windows))]
 pub mod agent;
 pub mod buffer;
+pub mod canary;
 #[cfg(not(windows))]
 pub mod collect;
 pub mod config;
@@ -19,6 +20,8 @@ pub mod events;
 #[cfg(not(windows))]
 pub mod hunt;
 #[cfg(not(windows))]
+pub mod install;
+#[cfg(not(windows))]
 pub mod ndr_sensor;
 #[cfg(not(windows))]
 pub mod netlink;
@@ -30,7 +33,6 @@ pub mod respond;
 pub mod sensor;
 #[cfg(not(windows))]
 pub mod sys;
-pub mod transport;
 #[cfg(not(windows))]
 pub mod update;
 /// The Windows agent: its platform-neutral logic is built and tested on every

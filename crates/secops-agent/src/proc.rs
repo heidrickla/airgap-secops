@@ -495,33 +495,6 @@ impl ProcessTable {
     }
 }
 
-/// Host facts for enrollment.
-pub fn host_facts(fs: &ProcFs) -> (String, String, String, String) {
-    let read = |p: &str| {
-        std::fs::read_to_string(fs.host_path(p))
-            .map(|s| s.trim().to_owned())
-            .unwrap_or_default()
-    };
-    let hostname = read("/proc/sys/kernel/hostname");
-    let machine_id = read("/etc/machine-id");
-    let kernel = read("/proc/sys/kernel/osrelease");
-    let os = os_release(&read("/etc/os-release"))
-        .get("PRETTY_NAME")
-        .cloned()
-        .unwrap_or_else(|| "Linux".into());
-    (hostname, machine_id, os, kernel)
-}
-
-/// `/etc/os-release` as key and unquoted value.
-pub fn os_release(text: &str) -> HashMap<String, String> {
-    text.lines()
-        .filter_map(|l| {
-            let (k, v) = l.split_once('=')?;
-            Some((k.trim().to_owned(), v.trim().trim_matches('"').to_owned()))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 pub mod fake {
     //! Builds fake /proc trees in a temporary directory.
@@ -678,7 +651,7 @@ mod tests {
     }
 
     #[test]
-    fn sockets_users_modules_and_os_release_read_from_the_tree() {
+    fn sockets_users_and_modules_read_from_the_tree() {
         let f = FakeProc::new();
         f.add(10, 1, "/usr/sbin/sshd", &["sshd"], 0, 10);
         f.add_socket(10, 3, 777);
@@ -693,9 +666,6 @@ mod tests {
             parse_modules("nf_tables 360448 5 nft_ct, Live 0x0\nwireguard 118784 0 - Live 0x0\n"),
             vec![("nf_tables".into(), 360_448), ("wireguard".into(), 118_784)]
         );
-        let os = os_release("NAME=\"Arch Linux\"\nID=arch\nPRETTY_NAME=\"Arch Linux\"\n");
-        assert_eq!(os["ID"], "arch");
-        assert_eq!(os["PRETTY_NAME"], "Arch Linux");
     }
 
     #[test]

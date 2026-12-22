@@ -1,7 +1,7 @@
 // Windows on the Endpoints page and in event views: the OS mark, per-channel
-// event rates from the heartbeat, the install command, and a readable view of
-// a Windows event log record (winlog.*). Pure functions; no DOM.
-import { esc, fmtNum, fmtBytes } from './util.js';
+// event rates from the heartbeat, and a readable view of a Windows event log
+// record (winlog.*). Pure functions; no DOM.
+import { esc, fmtNum } from './util.js';
 
 export const isWindows = (a) => /windows/i.test(`${(a && a.os) || ''}`);
 
@@ -37,58 +37,6 @@ export function channelTable(a, tableHTML) {
     rows: rows.map((r) => [
       { h: esc(r.channel), c: 'wrap-any m' }, { h: esc(fmtNum(r.events)), c: 'n' }, { h: esc(fmtRate(r.per_min)), c: 'n' },
       r.error ? `<span class="t-bad">${esc(r.error)}</span>` : '<span class="badge ok">collecting</span>',
-    ]),
-  });
-}
-
-const psq = (s) => `'${String(s).replace(/'/g, "''")}'`;
-
-// The PowerShell command an Administrator pastes on a new Windows host: download the
-// agent (and the server's CA when there is one), check each SHA-256 against the one
-// this signed-in page shows, then install and start the service with the token.
-export function installCommand({ server, exe, ca, token }) {
-  const d = '$d';
-  const parts = [
-    "$ErrorActionPreference='Stop'",
-    `$s=${psq(server)}`,
-    `$d="$env:ProgramFiles\\airgap-agent"`,
-    'New-Item -ItemType Directory -Force $d | Out-Null',
-    "[Net.ServicePointManager]::SecurityProtocol='Tls12'",
-    '$w=New-Object Net.WebClient',
-  ];
-  const get = (f) => `$w.DownloadFile("$s/api/agent/installers/${f.name}","${d}\\${f.name}")`;
-  const check = (f) => `if((Get-FileHash "${d}\\${f.name}" -Algorithm SHA256).Hash -ne ${psq(f.sha256)}){throw ${psq(`${f.name}: SHA-256 mismatch`)}}`;
-  if (ca) {
-    // The server's certificate chains to a private CA that is not in the Windows
-    // store yet: certificate checks are off for these two downloads only, and the
-    // SHA-256 checks below are what make them safe. The agent itself trusts only ca.pem.
-    parts.push(`[Net.ServicePointManager]::ServerCertificateValidationCallback={$true}`);
-    parts.push(`try{${get(exe)};${get(ca)}}finally{[Net.ServicePointManager]::ServerCertificateValidationCallback=$null}`);
-    parts.push(check(exe), check(ca));
-  } else {
-    parts.push(get(exe), check(exe));
-  }
-  parts.push(`$env:AIRGAP_ENROLL_TOKEN=${psq(token || 'PASTE-TOKEN-HERE')}`);
-  parts.push(`& "${d}\\${exe.name}" install --server-url $s${ca ? ` --ca-file "${d}\\${ca.name}"` : ''}`);
-  parts.push('Remove-Item Env:AIRGAP_ENROLL_TOKEN');
-  return parts.join('; ');
-}
-
-// The installer to offer: the Windows agent and the CA, by their usual names.
-export function pickInstallers(list) {
-  const files = list || [];
-  const exe = files.find((f) => /^airgap-agent.*\.exe$/i.test(f.name));
-  const ca = files.find((f) => /^ca\.(pem|crt)$/i.test(f.name));
-  return { exe, ca };
-}
-
-export function installerTable(list, tableHTML) {
-  return tableHTML({
-    head: ['File', 'Platform', 'Size', 'SHA-256'],
-    empty: 'No installers yet. Put airgap-agent.exe (and the server CA as ca.pem) in the agent-installers folder of the server data directory.',
-    rows: (list || []).map((f) => [
-      { h: `<a href="/api/agent/installers/${encodeURIComponent(f.name)}" download>${esc(f.name)}</a>`, c: 'm' },
-      esc(f.platform), { h: esc(fmtBytes(f.size)), c: 'n' }, { h: esc(f.sha256), c: 'wrap-any m small' },
     ]),
   });
 }

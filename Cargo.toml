@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.2.0"
@@ -24,6 +25,8 @@ secops-deceive = { path = "crates/secops-deceive" }
 secops-notify = { path = "crates/secops-notify" }
 secops-geo = { path = "crates/secops-geo" }
 secops-tls = { path = "crates/secops-tls" }
+secops-enroll = { path = "crates/secops-enroll" }
+guided-setup = { path = "vendor/guided-setup" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 yaml_serde = "0.10.7"
@@ -67,3 +70,7 @@ md-5 = "0.10"
 x509-parser = "0.18"
 ring = "0.17"
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls", "aws-lc-rs", "webpki-roots"] }
+rpassword = "7.5"
+zeroize = "1"
+toml_edit = "0.25"
+webpki-roots = "1"

@@ -133,6 +133,8 @@ With Graylog configured, the same page shows the pull status alongside listeners
 
 ![Agent fleet](shots/endpoints.png)
 
+![Add a computer](shots/add-computer.png)
+
 <details>
 <summary>A Linux agent</summary>
 

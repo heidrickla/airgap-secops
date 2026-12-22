@@ -9,6 +9,11 @@ pub struct Pair {
     pub key: PathBuf,
 }
 
+/// The certificate used when none is configured.
+pub fn dev_cert(data_dir: &Path) -> PathBuf {
+    data_dir.join("tls/dev-cert.pem")
+}
+
 /// Returns the configured pair, or the development pair, creating it if missing.
 pub fn resolve(
     cert: Option<&Path>,
@@ -24,7 +29,7 @@ pub fn resolve(
     }
     let dir = data_dir.join("tls");
     let pair = Pair {
-        cert: dir.join("dev-cert.pem"),
+        cert: dev_cert(data_dir),
         key: dir.join("dev-key.pem"),
     };
     if pair.cert.exists() && pair.key.exists() {

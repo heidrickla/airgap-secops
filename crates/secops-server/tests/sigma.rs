@@ -655,6 +655,10 @@ async fn windows_records_meet_sigma_and_platform_rules_end_to_end() {
     let inst = s._dir.path().join("data/agent-installers");
     std::fs::create_dir_all(&inst).unwrap();
     std::fs::write(inst.join("airgap-agent.exe"), b"MZ not really an agent").unwrap();
+    let tls = s._dir.path().join("data/tls");
+    std::fs::create_dir_all(&tls).unwrap();
+    let ck = rcgen::generate_simple_self_signed(vec!["soc".to_owned()]).unwrap();
+    std::fs::write(tls.join("dev-cert.pem"), ck.cert.pem()).unwrap();
     let l = s.get("/api/fleet/installers").await;
     assert_eq!(l["installers"][0]["name"], "airgap-agent.exe", "{l}");
     assert_eq!(l["installers"][0]["platform"], "windows", "{l}");
@@ -669,6 +673,23 @@ async fn windows_records_meet_sigma_and_platform_rules_end_to_end() {
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.text, "MZ not really an agent");
     assert_eq!(r.headers["x-sha256"], sha.as_str());
+    // No ca.pem in the folder: the server offers its own certificate's CA.
+    assert_eq!(l["trust"], "ca", "{l}");
+    let ca = l["installers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["name"] == "ca.pem")
+        .unwrap();
+    let r = s
+        .send(
+            Request::get("/api/agent/installers/ca.pem")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(r.headers["x-sha256"], ca["sha256"].as_str().unwrap());
+    assert!(r.text.starts_with("-----BEGIN CERTIFICATE-----"));
     for bad in ["nope.exe", "..%2Fsoc.db", ".hidden"] {
         let r = s
             .send(

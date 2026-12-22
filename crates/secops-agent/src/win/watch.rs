@@ -7,7 +7,6 @@
 //! name the process on the server side.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use secops_core::agent::Policy;
@@ -30,10 +29,6 @@ pub struct Change {
     pub path: String,
     pub kind: ChangeKind,
 }
-
-/// Decoy content: plausible enough to be opened.
-pub const CANARY_TEXT: &str = "# backup credentials - do not share\r\n\
-host=backup01.example\r\nuser=svc_backup\r\nkey_file=C:\\ProgramData\\Backup\\svc_backup.key\r\n";
 
 /// The canary and ransomware paths for Windows: the policy's `windows`
 /// section, whose paths are Windows paths.
@@ -68,19 +63,6 @@ pub fn under(path: &str, root: &str) -> bool {
     let r = root.replace('/', "\\").to_ascii_lowercase();
     let r = r.trim_end_matches('\\');
     p == r || p.starts_with(&format!("{r}\\"))
-}
-
-/// Creates the canary files that are missing. Returns errors by path.
-pub fn plant_canaries(paths: &[String]) -> Vec<String> {
-    paths
-        .iter()
-        .filter(|p| !Path::new(p).exists())
-        .filter_map(|p| {
-            std::fs::write(p, CANARY_TEXT)
-                .err()
-                .map(|e| format!("{p}: {e}"))
-        })
-        .collect()
 }
 
 /// Reads the start of a file for the entropy check.
@@ -308,9 +290,9 @@ mod tests {
             .join("no/such/b.txt")
             .to_string_lossy()
             .into_owned();
-        let errs = plant_canaries(&[a.clone(), bad]);
+        let errs = crate::canary::plant(&[a.clone(), bad]);
         assert_eq!(errs.len(), 1);
-        assert_eq!(std::fs::read_to_string(&a).unwrap(), CANARY_TEXT);
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), crate::canary::TEXT);
         assert!(under("C:/Users/x", "c:\\users\\"));
         assert!(!under("C:\\Users2", "C:\\Users"));
     }

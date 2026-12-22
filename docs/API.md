@@ -416,11 +416,11 @@ A Windows agent sends each event log record as it is, kind `edr.winlog`, with th
 
 ### Agent installers
 
-The files an admin puts in `<data_dir>/agent-installers/` (`airgap-agent.exe`, the server CA as `ca.pem`, a Linux build), for the Endpoints page's install command. Only plain files directly in that folder with names of letters, digits, `.`, `-` and `_` are listed or served; no folder means an empty list.
+The programs the Endpoints page's command downloads: those the server's package brings (the `agents` folder beside `ui_dir`) and the files an admin puts in `<data_dir>/agent-installers/`, which win by name. `ca.pem` is the CA of the server's own certificate, read from its chain, unless the admin put one in the folder. Only plain files directly in the folders with names of letters, digits, `.`, `-` and `_` are listed or served.
 
 | Method | Path | Body or query | Returns |
 |---|---|---|---|
-| GET | `/api/fleet/installers` | | signed in: `{"folder":"agent-installers","installers":[{"name","platform":"windows"\|"linux"\|"any","size","sha256","modified"}]}`, by name |
+| GET | `/api/fleet/installers` | | signed in: `{"folder":"agent-installers","installers":[{"name","platform":"windows"\|"linux"\|"any","size","sha256","modified"}],"trust":"public"\|"ca"\|"unknown"}`, by name. `trust` says how a computer comes to trust the server: its certificate is from a public CA, from the listed `ca.pem`, or from a private CA the server does not have |
 | GET | `/api/agent/installers/{name}` | | no session: the file as `application/octet-stream`, an attachment, with its SHA-256 in `X-SHA256`; 404 for a name not in the list, or with `edr.enabled = false` |
 
 The download needs no session because the host installing the agent has none and the file is not secret; the install command checks the SHA-256 the signed-in page showed before it runs anything.

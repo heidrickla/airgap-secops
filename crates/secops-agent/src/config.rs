@@ -3,10 +3,13 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
+use secops_enroll::{Host, Server, Transport};
 use serde::Deserialize;
 
 #[cfg(not(windows))]
 pub const DEFAULT_PATH: &str = "/etc/airgap-agent/agent.toml";
+#[cfg(not(windows))]
+pub const STATE_DIR: &str = "/var/lib/airgap-agent";
 /// `%ProgramData%\airgap-agent\agent.toml` on a default install.
 #[cfg(windows)]
 pub const DEFAULT_PATH: &str = "C:\\ProgramData\\airgap-agent\\agent.toml";
@@ -79,7 +82,7 @@ fn default_token_file() -> PathBuf {
 
 #[cfg(not(windows))]
 fn default_state_dir() -> PathBuf {
-    PathBuf::from("/var/lib/airgap-agent")
+    PathBuf::from(STATE_DIR)
 }
 
 #[cfg(windows)]
@@ -105,25 +108,48 @@ impl AgentConfig {
 
     pub fn parse(text: &str) -> anyhow::Result<AgentConfig> {
         let cfg: AgentConfig = toml::from_str(text)?;
-        let url = reqwest::Url::parse(&cfg.server_url).context("server_url is not a URL")?;
-        if url.scheme() != "https" {
-            bail!("server_url must be https: the agent never talks to the SOC in clear text");
-        }
-        if url.host_str().is_none() {
-            bail!("server_url has no host");
-        }
+        Server::parse(&cfg.server_url).context("server_url")?;
         if cfg.buffer_max_bytes < 1024 * 1024 {
             bail!("buffer_max_bytes must be at least 1 MiB");
         }
         Ok(cfg)
     }
 
-    /// The server's host and port, for the isolation rules.
-    pub fn server_host_port(&self) -> (String, u16) {
-        let url = reqwest::Url::parse(&self.server_url).expect("checked at load");
-        let host = url.host_str().unwrap_or_default();
-        let host = host.trim_start_matches('[').trim_end_matches(']');
-        (host.to_owned(), url.port_or_known_default().unwrap_or(443))
+    pub fn server(&self) -> Server {
+        Server::parse(&self.server_url).expect("checked at load")
+    }
+
+    /// This computer, under the name set here if there is one.
+    pub fn host(&self) -> Host {
+        #[cfg(windows)]
+        let host = crate::win::sys::host::host(&crate::win::sys::registry::WinRegistry);
+        #[cfg(not(windows))]
+        let host = secops_enroll::linux::host();
+        Host {
+            hostname: self.hostname.clone().unwrap_or(host.hostname),
+            ..host
+        }
+    }
+
+    /// Says whether the server answers, for `check`.
+    pub fn reach(&self) -> anyhow::Result<()> {
+        let t = Transport::open(self.server(), self.ca_file.as_deref())?;
+        secops_enroll::runtime()?.block_on(t.reach())?;
+        println!("server {} answers", t.server.url);
+        Ok(())
+    }
+
+    /// `text` with this server and CA, its other settings and comments kept.
+    pub fn with_server(text: &str, url: &str, ca: Option<&Path>) -> anyhow::Result<String> {
+        let mut doc: toml_edit::DocumentMut = text.parse()?;
+        doc["server_url"] = toml_edit::value(url);
+        match ca {
+            Some(p) => doc["ca_file"] = toml_edit::value(p.to_string_lossy().as_ref()),
+            None => drop(doc.remove("ca_file")),
+        }
+        let text = doc.to_string();
+        Self::parse(&text)?;
+        Ok(text)
     }
 }
 
@@ -144,15 +170,36 @@ mod tests {
         assert!(
             AgentConfig::parse("server_url = \"https://soc\"\n[update]\nverify = false").is_err()
         );
-        assert_eq!(cfg.server_host_port().1, 8443);
+        assert_eq!(cfg.server().port, 8443);
         assert!(AgentConfig::parse("server_url = \"http://soc:80\"").is_err());
         let v6 = AgentConfig::parse("server_url = \"https://[fd00::5]/\"").unwrap();
-        assert_eq!(v6.server_host_port(), ("fd00::5".to_owned(), 443));
+        assert_eq!(
+            (v6.server().host.as_str(), v6.server().port),
+            ("fd00::5", 443)
+        );
         let s = AgentConfig::parse(
             "server_url = \"https://soc\"\n[sensor]\nenabled = true\ninterface = \"eth1\"",
         )
         .unwrap();
         assert!(s.sensor.enabled);
         assert_eq!(s.sensor.settings["interface"].as_str(), Some("eth1"));
+    }
+
+    #[test]
+    fn changing_the_server_keeps_every_other_setting_and_comment() {
+        let was = "# mine\nserver_url = \"https://old\" # was\nca_file = \"/old.pem\"\nhostname = \"web1\"\n[update]\nenabled = false\n";
+        let new = AgentConfig::with_server(was, "https://new:8443", None).unwrap();
+        assert!(
+            new.starts_with("# mine\n") && new.contains("hostname = \"web1\""),
+            "{new}"
+        );
+        let cfg = AgentConfig::parse(&new).unwrap();
+        assert_eq!(cfg.server_url, "https://new:8443");
+        assert!(cfg.ca_file.is_none() && !cfg.update.enabled);
+        let ca = AgentConfig::with_server(&new, "https://new", Some(Path::new("/x/ca.pem")));
+        assert!(ca.unwrap().contains("ca_file = \"/x/ca.pem\""));
+        assert!(AgentConfig::with_server(was, "http://new", None).is_err());
+        // A quote cannot break out of the string.
+        assert!(AgentConfig::with_server(was, "https://soc\"\nca_file = \"x", None).is_err());
     }
 }

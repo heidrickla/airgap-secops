@@ -9,8 +9,8 @@
 //! next start, or at the deadline) and the outcome is reported to the server.
 
 use crate::config::UpdateConfig;
-use crate::transport::Transport;
 use secops_core::agent::UpdateOffer;
+use secops_enroll::Transport;
 use secops_update::bundle::{self, FileEntry, FileKind, Intent, Manifest, PublicKey};
 use secops_update::protocol::{AgentReport, SignedManifest};
 use secops_update::swap::{self, Start};

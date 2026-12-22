@@ -35,10 +35,6 @@ pub struct Touch<'a> {
     pub now: Instant,
 }
 
-/// Content written decoy files hold: plausible enough to be opened.
-pub const CANARY_TEXT: &str = "# backup credentials - do not share\n\
-host=backup01.example\nuser=svc_backup\nkey_file=/root/.backup/svc_backup.key\n";
-
 pub struct Watcher {
     /// Planted honeytoken files, path to token id (`deceive::files::sync`).
     pub tokens: std::collections::BTreeMap<String, String>,
@@ -206,21 +202,6 @@ impl Watcher {
     }
 }
 
-/// Creates the policy's canary files that are missing. Returns errors by path.
-pub fn plant_canaries(paths: &[String]) -> Vec<String> {
-    let mut errors = Vec::new();
-    for p in paths {
-        let path = Path::new(p);
-        if path.exists() {
-            continue;
-        }
-        if let Err(e) = std::fs::write(path, CANARY_TEXT) {
-            errors.push(format!("{p}: {e}"));
-        }
-    }
-    errors
-}
-
 /// The fanotify collector thread state.
 pub struct FanCollector {
     /// Where the record of planted honeytokens lives; none plants nothing.
@@ -252,7 +233,7 @@ impl FanCollector {
     fn rebuild(&mut self, shared: &Shared) -> io::Result<()> {
         let policy = shared.policy();
         let fan = Fanotify::new()?;
-        let mut errors = plant_canaries(&policy.canary.paths);
+        let mut errors = crate::canary::plant(&policy.canary.paths);
         let mut watcher = Watcher::new(&policy);
         if let Some(dir) = &self.token_state {
             let synced = crate::deceive::files::sync(&policy.deception, dir);
@@ -498,13 +479,13 @@ mod tests {
         let a = d.path().join("a.txt");
         let b = d.path().join("b.txt");
         std::fs::write(&b, "mine").unwrap();
-        let errs = plant_canaries(&[
+        let errs = crate::canary::plant(&[
             a.to_string_lossy().into_owned(),
             b.to_string_lossy().into_owned(),
             "/nonexistent-dir/x".into(),
         ]);
         assert_eq!(errs.len(), 1);
-        assert_eq!(std::fs::read_to_string(&a).unwrap(), CANARY_TEXT);
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), crate::canary::TEXT);
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "mine");
     }
 

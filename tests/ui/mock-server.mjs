@@ -160,9 +160,13 @@ export function sampleState(now = Date.now()) {
   const packages = ['openssh-server', 'openssl', 'libc6', 'bash', 'coreutils', 'curl', 'nginx', 'python3', 'systemd', 'sudo', 'util-linux', 'zlib1g', 'tar', 'gzip', 'grep', 'sed', 'apt', 'dpkg', 'perl', 'rsyslog']
     .flatMap((name, i) => [{ name, version: `${1 + (i % 4)}.${i}.${(i * 7) % 10}-1` }, ...(i % 2 ? [{ name: `${name}-dev`, version: `${1 + (i % 4)}.${i}.${(i * 7) % 10}-1` }] : [])]);
   const inventories = { [agents[0].id]: { collected: iso(now - 2 * HOUR), packages } };
-  // What an admin put in {data_dir}/agent-installers/ (docs/API.md "Agent installers").
+  // The programs the server's package brings (docs/API.md "Agent installers").
   const installers = [
+    { name: 'airgap-agent-linux-aarch64', platform: 'linux', size: 30121984, sha256: '1a'.repeat(32), modified: iso(now - 3 * DAY) },
+    { name: 'airgap-agent-linux-x86_64', platform: 'linux', size: 32505856, sha256: '2b'.repeat(32), modified: iso(now - 3 * DAY) },
     { name: 'airgap-agent.exe', platform: 'windows', size: 21495808, sha256: '3f'.repeat(32), modified: iso(now - 3 * DAY) },
+    { name: 'airgap-sensor-linux-aarch64', platform: 'linux', size: 9437184, sha256: '4d'.repeat(32), modified: iso(now - 3 * DAY) },
+    { name: 'airgap-sensor-linux-x86_64', platform: 'linux', size: 10485760, sha256: '5e'.repeat(32), modified: iso(now - 3 * DAY) },
     { name: 'ca.pem', platform: 'any', size: 1188, sha256: 'c4'.repeat(32), modified: iso(now - 30 * DAY) },
   ];
   const tokens = [
@@ -560,7 +564,7 @@ export function createMock({ root = path.resolve(HERE, '../../ui'), now } = {}) 
       st.defaultPolicy = { ...st.defaultPolicy, policy: body.policy, updated: iso(Date.now()), author: me.username };
       return send(200, st.defaultPolicy);
     }
-    if (p === '/api/fleet/installers') return send(200, { folder: 'agent-installers', installers: st.installers });
+    if (p === '/api/fleet/installers') return send(200, { folder: 'agent-installers', installers: st.installers, trust: 'ca' });
     if (p === '/api/fleet/agents' && method === 'GET') return send(200, st.agents.filter((a) => !Q.host || a.hostname.toLowerCase() === Q.host.toLowerCase()));
     if (p === '/api/fleet/commands') return send(200, st.commands.filter((c) => !Q.agent || c.agent_id === Q.agent).slice(0, Math.min(Number(Q.limit) || 100, 1000)));
     if ((m = /^\/api\/fleet\/commands\/([^/]+)$/.exec(p))) { const c = st.commands.find((x) => x.id === m[1]); return c ? send(200, c) : send(404, { error: 'No such command.' }); }

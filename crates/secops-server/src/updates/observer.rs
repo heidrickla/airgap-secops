@@ -96,7 +96,7 @@ impl rings::Observer for ServerObserver<'_> {
             RingId::Agents if kind == Kind::App => self
                 .agents
                 .iter()
-                .filter(|a| !a.revoked)
+                .filter(|a| !a.revoked && !a.sensor)
                 .map(|a| a.id.clone())
                 .collect(),
             RingId::Agents => vec![],
@@ -418,7 +418,7 @@ pub fn agent_offer(app: &App, agent_id: &str) -> Option<secops_core::agent::Upda
         return None;
     }
     let a = app.fleet.agent(agent_id, OffsetDateTime::now_utc()).ok()?;
-    if a.version == r.target || a.revoked {
+    if a.version == r.target || a.revoked || a.sensor {
         return None;
     }
     // One try per version: an agent that reverted waits for the next release or a retry.

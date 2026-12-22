@@ -8,7 +8,7 @@
 //! source `sensor` and the agent's id. The ring lives under the agent's state
 //! directory unless `ring_dir` says otherwise, and `pcap` commands read it.
 
-use std::io::{self, Write};
+use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -33,9 +33,6 @@ const POLICY_KEYS: &[&str] = &[
     "active_timeout_secs",
     "max_flows",
 ];
-
-/// Largest pcap one command returns; the server caps uploads too.
-pub const PCAP_MAX_BYTES: usize = 128 * 1024 * 1024;
 
 /// Events waiting between the capture thread and the agent's sink.
 const QUEUE: usize = 10_000;
@@ -114,29 +111,6 @@ impl NdrSensor {
             r.forward.take()
         };
         handle.and_then(|h| h.join().ok()).flatten()
-    }
-}
-
-/// Copies into a vector and refuses to grow it past a limit.
-struct Capped {
-    buf: Vec<u8>,
-    max: usize,
-}
-
-impl Write for Capped {
-    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        if self.buf.len() + data.len() > self.max {
-            return Err(io::Error::other(format!(
-                "the flow's packets exceed {} MiB; narrow the time range",
-                self.max / (1024 * 1024)
-            )));
-        }
-        self.buf.extend_from_slice(data);
-        Ok(data.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
     }
 }
 
@@ -219,31 +193,7 @@ impl Sensor for NdrSensor {
                 .clone()
                 .ok_or_else(|| io::Error::other("the sensor keeps no packet ring"))?
         };
-        if to < from {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the time range ends before it starts",
-            ));
-        }
-        let mut out = Capped {
-            buf: Vec::new(),
-            max: PCAP_MAX_BYTES,
-        };
-        let st = secops_ndr::pcap::extract(&ring, community_id, from, to, &mut out).map_err(
-            |e| match e {
-                secops_ndr::NdrError::Io(e) => e,
-                other => io::Error::other(other.to_string()),
-            },
-        )?;
-        if st.packets == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!(
-                    "the packet ring holds no packets of {community_id} in that time; they may have rotated out"
-                ),
-            ));
-        }
-        Ok(out.buf)
+        secops_ndr::pcap::flow(&ring, community_id, from, to)
     }
 }
 

@@ -191,7 +191,7 @@ impl Server {
             let action = Action::parse("hunt", c["args"].clone()).unwrap();
             let outcome = run_agent(root, agent_id, policy, &action);
             let id = c["id"].as_str().unwrap();
-            let status = outcome.status();
+            let status = if outcome.ok { "done" } else { "failed" };
             let mut output = outcome.output.clone();
             if let Some(file) = outcome.file {
                 let up = self

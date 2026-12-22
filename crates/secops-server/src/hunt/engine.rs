@@ -39,7 +39,7 @@ pub struct NewRun<'a> {
     pub timeout_secs: u32,
 }
 
-/// The agents a target set names: not revoked, sorted by host.
+/// The agents a target set names: not revoked, no network sensors, sorted by host.
 pub fn resolve(app: &App, t: &Targets, now: OffsetDateTime) -> ApiResult<Vec<(String, String)>> {
     let agents = app.fleet.list_agents(now).map_err(crate::edr::edr_error)?;
     let tagged: BTreeSet<String> = if t.tags.is_empty() {
@@ -52,7 +52,7 @@ pub fn resolve(app: &App, t: &Targets, now: OffsetDateTime) -> ApiResult<Vec<(St
     let named: BTreeSet<&str> = t.agents.iter().map(String::as_str).collect();
     let mut out: Vec<(String, String)> = agents
         .into_iter()
-        .filter(|a| !a.revoked)
+        .filter(|a| !a.revoked && !a.sensor)
         .filter(|a| t.all || named.contains(a.id.as_str()) || tagged.contains(&a.id))
         .map(|a| (a.id, a.hostname))
         .collect();

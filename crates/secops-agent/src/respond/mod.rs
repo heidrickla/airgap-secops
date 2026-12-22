@@ -52,10 +52,6 @@ impl Outcome {
             events: Vec::new(),
         }
     }
-
-    pub fn status(&self) -> &'static str {
-        if self.ok { "done" } else { "failed" }
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

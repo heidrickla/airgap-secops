@@ -6,7 +6,8 @@ import { card, statCard, tableHTML, pageTitle, errorBanner, $, toast, attempt, c
 import { ACTIONS, canRespond, listen, actionDialog, argsSummary, errorList, fleetCounts, healthBadge, isolationBadge, stateBadge, tokenStatus, outputHTML, vulnTable } from '../fleet.js';
 import { storylineView } from '../storyline.js';
 import { analystPanel, analystStatus } from '../analyst.js';
-import { osIcon, isWindows, channelTable, installCommand, pickInstallers, installerTable } from '../winlog.js';
+import { osIcon, isWindows, channelTable } from '../winlog.js';
+import { KINDS, pick, obstacle, command, installerTable } from '../install.js';
 
 const kv = (rows) => `<div class="kv">${rows.map(([k, val]) => `<span>${esc(k)}</span><b class="wrap-any">${val}</b>`).join('')}</div>`;
 const link = (a) => `<a href="${buildHash(['endpoints', a.id])}">${esc(a.hostname)}</a>`;
@@ -69,18 +70,22 @@ async function list(ctx) {
   el.innerHTML = pageTitle('Endpoints', 'Agents that report to airgap-secops')
     + `<div class="grid"><div id="sum" class="contents"></div>
       ${card('Agents', '<div id="fleet"></div>', { cls: 's12' })}
-      ${card('Install an agent', '<div id="installers"></div>', { cls: 's12', right: 'Windows: run in PowerShell as Administrator' })}
+      ${card('Add a computer', `<div class="stack"><div class="btns" id="add-kinds">${Object.entries(KINDS).map(([k, v]) => `<button data-kind="${k}">${esc(v.label)}</button>`).join('')}</div><div id="add"></div></div>`, { cls: 's12' })}
       ${admin ? card('Enrollment tokens', '<div id="tokens"></div>', { cls: 's12', right: '<button class="primary" id="newtoken">New enrollment token</button>' }) : ''}</div>`;
+  let known;
   const loadFleet = async () => {
     try {
       const agents = await api.get('/api/fleet/agents');
+      const joined = agents.filter((a) => known && !known.has(a.id)).map((a) => a.hostname);
+      known = new Set(agents.map((a) => a.id));
+      if (joined.length && $('#add-seen', el)) $('#add-seen', el).innerHTML = `<b>${esc(joined.join(', '))}</b> is enrolled and listed above.`;
       const c = fleetCounts(agents);
       $('#sum', el).innerHTML = statCard('Agents', c.agents, '', 'enrolled') + statCard('Online', c.online, '', 'heartbeat in the last 3 minutes') + statCard('Isolated', c.isolated, '', 'cut off the network') + statCard('Offline', c.offline, '', 'no recent heartbeat');
       $('#fleet', el).innerHTML = tableHTML({
         head: ['Host', 'Health', 'Isolation', 'Last seen', 'OS and kernel', 'Agent', 'Policy'],
         empty: 'No agents are enrolled yet.',
         rows: agents.map((a) => [
-          { h: link(a), c: 'wrap-any' }, healthBadge(a), isolationBadge(a),
+          { h: link(a) + (a.sensor ? ' <span class="badge unk">network sensor</span>' : ''), c: 'wrap-any' }, healthBadge(a), isolationBadge(a),
           { h: `<span title="${esc(fmtTime(a.last_seen))}">${esc(ago(a.last_seen))}</span>`, c: 'm' },
           { h: `${osIcon(a)} ${esc([a.os, a.kernel].filter(Boolean).join(' '))}`, c: 'wrap-any' },
           { h: esc(a.version), c: 'm' }, { h: esc(a.policy_version), c: 'm' },
@@ -92,29 +97,45 @@ async function list(ctx) {
     if (!admin) return;
     try { $('#tokens', el).innerHTML = tokenTable(await api.get('/api/fleet/tokens')); } catch (e) { $('#tokens', el).innerHTML = errorBanner(e.message); }
   };
-  let installers = [];
-  const drawInstall = (token = '') => {
-    const { exe, ca } = pickInstallers(installers);
-    const cmd = exe ? installCommand({ server: location.origin, exe, ca, token }) : '';
-    $('#installers', el).innerHTML = installerTable(installers, tableHTML)
-      + (exe ? `<div class="stack" style="margin-top:var(--sp-3)">
-        <label class="field">Enrollment token (not stored; fills the command below)<input id="inst-token" autocomplete="off" spellcheck="false" placeholder="paste a token from New enrollment token"></label>
-        <label class="field">PowerShell, as Administrator<textarea id="inst-cmd" rows="6" readonly spellcheck="false">${esc(cmd)}</textarea></label>
-        <div class="btns"><button id="inst-copy">Copy command</button></div>
-        <p class="faint small">The command downloads ${esc(exe.name)}${ca ? ` and ${esc(ca.name)}` : ''} from this server, refuses ${ca ? 'either' : 'it'} unless the SHA-256 matches the one above, then installs and starts the airgap-agent service. The binary is unsigned, so SmartScreen or Defender may warn about it; see deploy/agent-windows/README.md.</p></div>` : '');
+  let offered = { installers: [], trust: '' };
+  // The command and the token stay as they are while the list of agents refreshes.
+  const drawAdd = (kind) => {
+    for (const b of el.querySelectorAll('[data-kind]')) b.classList.toggle('primary', b.dataset.kind === kind);
+    const k = KINDS[kind];
+    const files = pick(kind, offered.installers);
+    const block = obstacle(location, offered.trust);
+    const cmd = files && !(block && block.stop) ? command(kind, location.origin, files) : '';
+    const missing = files ? '' : `<p>This server has no program for ${esc(k.label)}. The server's packages bring it. On a server built from source, build it and put it in the agent-installers folder of the data directory as ${esc(Object.values(k.files).join(' or '))}.</p>`;
+    $('#add', el).innerHTML = (block ? `<p class="t-bad">${esc(block.text)}</p>` : '') + missing + (cmd ? `<ol class="stack">
+        <li>${esc(k.where)}<label class="field">Command<textarea id="add-cmd" rows="5" readonly spellcheck="false">${esc(cmd)}</textarea></label>
+          <div class="btns"><button class="primary" id="add-copy">Copy command</button></div></li>
+        <li>${admin ? 'When it asks for the enrollment token, paste this one. It works once, for a day.<div id="add-token"><div class="btns"><button id="add-make">Create a token</button></div></div>' : 'When it asks for the enrollment token, paste one that an administrator created for you here.'}</li>
+        <li><span id="add-seen">The computer appears under Agents when it has reported, within a minute.</span></li></ol>
+        <p class="faint small">The command holds no secret. It downloads ${esc(k.what)} from this server and refuses it unless its SHA-256 is the one below.${kind === 'windows' ? ' It is not signed by a publisher, so Windows may warn about it.' : ''}</p>` : '')
+      + `<details><summary class="dim">Files this server offers</summary>${installerTable(offered.installers, tableHTML)}</details>`;
   };
   const loadInstallers = async () => {
-    try { installers = (await api.get('/api/fleet/installers')).installers || []; drawInstall(); } catch (e) { $('#installers', el).innerHTML = errorBanner(e.message); }
+    try { offered = await api.get('/api/fleet/installers'); drawAdd('windows'); } catch (e) { $('#add', el).innerHTML = errorBanner(e.message); }
+  };
+  const copy = async (id, what) => {
+    const t = $(id, el);
+    try { await navigator.clipboard.writeText(t.value); toast(`${what} copied`); } catch { t.select(); toast(`Press Ctrl+C to copy the selected ${what.toLowerCase()}`); }
   };
   await Promise.all([loadFleet(), loadTokens(), loadInstallers()]);
+  const timer = setInterval(loadFleet, 5000);
   return [
-    listen(el, 'input', '#inst-token', (ev, i) => {
-      const { exe, ca } = pickInstallers(installers);
-      $('#inst-cmd', el).value = installCommand({ server: location.origin, exe, ca, token: i.value.trim() });
-    }),
-    listen(el, 'click', '#inst-copy', async () => {
-      const t = $('#inst-cmd', el);
-      try { await navigator.clipboard.writeText(t.value); toast('Command copied'); } catch { t.select(); toast('Press Ctrl+C to copy the selected command'); }
+    () => clearInterval(timer),
+    listen(el, 'click', '[data-kind]', (ev, b) => drawAdd(b.dataset.kind)),
+    listen(el, 'click', '#add-copy', () => copy('#add-cmd', 'Command')),
+    listen(el, 'click', '#add-token-copy', () => copy('#add-token-value', 'Token')),
+    listen(el, 'click', '#add-make', async (ev, b) => {
+      const label = KINDS[$('[data-kind].primary', el).dataset.kind].label;
+      b.disabled = true;
+      try {
+        const t = await api.post('/api/fleet/tokens', { label: `${label}, added from the console`, hours: 24, max_uses: 1 });
+        $('#add-token', el).innerHTML = `<label class="field">Token, shown once<input id="add-token-value" readonly value="${esc(t.token)}"></label><div class="btns"><button id="add-token-copy">Copy token</button></div>`;
+        loadTokens();
+      } catch (e) { b.disabled = false; toast(e.message, 'bad'); }
     }),
     listen(el, 'click', '#newtoken', () => tokenDialog(loadTokens)),
     listen(el, 'click', '[data-revoke-token]', async (ev, b) => {
@@ -186,10 +207,11 @@ async function detail(ctx, id) {
         ]), { cls: 's5' })}
         ${card('Telemetry', telemetry(a), { cls: 's7', right: 'from the last heartbeat' })}
         ${isWindows(a) ? card('Event log channels', channelTable(a, tableHTML), { cls: 's12', right: 'average since the agent started' }) : ''}
-        ${active ? card('Respond', `<div class="btns">${['isolate', 'release', 'kill', 'quarantine', 'restore', 'collect_file', 'triage', 'yara_scan', 'inventory'].map((x) => btn(x)).join('')}${btn('live', allowed().length ? '' : ' disabled title="The policy allows no live commands"')}</div>${admin ? '<div class="btns" style="margin-top:var(--sp-3)"><button class="danger" id="revoke">Revoke agent</button></div>' : ''}`, { cls: 's12', right: 'every action is audited' }) : ''}
+        ${active && a.sensor ? card('Network sensor', `<p class="dim">This computer listens to the network. It has no endpoint agent, so nothing can be run on it from here; download a connection's packets from its flow under Network.</p>${admin ? '<div class="btns"><button class="danger" id="revoke">Revoke sensor</button></div>' : ''}`, { cls: 's12' }) : ''}
+        ${active && !a.sensor ? card('Respond', `<div class="btns">${['isolate', 'release', 'kill', 'quarantine', 'restore', 'collect_file', 'triage', 'yara_scan', 'inventory'].map((x) => btn(x)).join('')}${btn('live', allowed().length ? '' : ' disabled title="The policy allows no live commands"')}</div>${admin ? '<div class="btns" style="margin-top:var(--sp-3)"><button class="danger" id="revoke">Revoke agent</button></div>' : ''}`, { cls: 's12', right: 'every action is audited' }) : ''}
         ${a.revoked ? card('Revoked', '<p class="dim">This agent was revoked. Its secret no longer works and its history stays.</p>', { cls: 's12' }) : ''}
-        ${card('Inventory', inv ? `<label class="field">Filter<input id="pkgf" value="${esc(filter)}" placeholder="package name"></label><div id="pkgs">${pkgTable(inv.packages || [], filter)}</div>` : `<p class="empty">No inventory has been collected.</p>${active ? '<div class="btns"><button class="primary" data-act="inventory">Collect inventory</button></div>' : ''}`, { cls: 's12', right: inv ? `${(inv.packages || []).length} packages, collected ${esc(ago(inv.collected))}` : '' })}
-        ${card('Vulnerabilities', vulnTable(v ? { ...v, os: a.os } : null), { cls: 's12', right: v && v.checked ? `${Number(v.kev) || 0} known exploited, ${(v.hits || []).length} in all, checked ${esc(ago(v.checked))}` : '' })}
+        ${a.sensor ? '' : card('Inventory', inv ? `<label class="field">Filter<input id="pkgf" value="${esc(filter)}" placeholder="package name"></label><div id="pkgs">${pkgTable(inv.packages || [], filter)}</div>` : `<p class="empty">No inventory has been collected.</p>${active ? '<div class="btns"><button class="primary" data-act="inventory">Collect inventory</button></div>' : ''}`, { cls: 's12', right: inv ? `${(inv.packages || []).length} packages, collected ${esc(ago(inv.collected))}` : '' })}
+        ${a.sensor ? '' : card('Vulnerabilities', vulnTable(v ? { ...v, os: a.os } : null), { cls: 's12', right: v && v.checked ? `${Number(v.kev) || 0} known exploited, ${(v.hits || []).length} in all, checked ${esc(ago(v.checked))}` : '' })}
         ${card('Commands', `<div id="cmds">${commandRows(d, respond)}</div>`, { cls: 's12', right: 'latest 50' })}
       </div>`;
   };

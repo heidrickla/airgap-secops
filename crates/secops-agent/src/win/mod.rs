@@ -26,6 +26,8 @@ pub mod yara;
 #[cfg(windows)]
 pub mod cli;
 #[cfg(windows)]
+pub mod install;
+#[cfg(windows)]
 pub mod run;
 #[cfg(windows)]
 pub mod sys;

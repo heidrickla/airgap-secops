@@ -1,18 +1,16 @@
 //! The agent's main loop: enrollment, collectors, shipping, heartbeats and
 //! commands.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, bail};
 use secops_core::Event;
-use secops_core::agent::{
-    AgentStats, Command, CommandResult, EnrollRequest, HEARTBEAT_SECS, Heartbeat, Policy,
-};
-use serde::{Deserialize, Serialize};
+use secops_core::agent::{AgentStats, Command, HEARTBEAT_SECS, Heartbeat};
+use secops_enroll::identity;
+use secops_enroll::transport::{BATCH, Transport, status_of};
 use time::OffsetDateTime;
 use tokio::sync::mpsc;
 
@@ -20,110 +18,10 @@ use crate::buffer::DiskBuffer;
 use crate::collect::{self, Shared};
 use crate::config::AgentConfig;
 use crate::events::{EventSink, Stats, rfc3339};
-use crate::proc::{ProcFs, ProcessTable, host_facts};
+use crate::proc::{ProcFs, ProcessTable};
 use crate::respond::{self, Ctx, SystemRunner, isolate};
-use crate::transport::{BATCH, Transport, status_of};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-#[derive(Serialize, Deserialize)]
-struct Identity {
-    agent_id: String,
-    secret: String,
-}
-
-fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, data)?;
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-    std::fs::rename(&tmp, path)
-}
-
-/// Loads the identity, or enrolls with the token file. Network failures are
-/// retried; a refused token is fatal, since retrying cannot fix it.
-async fn identity(
-    cfg: &AgentConfig,
-    transport: &Transport,
-    fs: &ProcFs,
-) -> anyhow::Result<(Identity, Option<(Policy, String)>)> {
-    let path = cfg.state_dir.join("identity.json");
-    if let Ok(b) = std::fs::read(&path) {
-        let id: Identity = serde_json::from_slice(&b).context("identity.json is damaged")?;
-        return Ok((id, None));
-    }
-    let token = std::fs::read_to_string(&cfg.enroll_token_file)
-        .with_context(|| {
-            format!(
-                "not enrolled and no enrollment token at {}",
-                cfg.enroll_token_file.display()
-            )
-        })?
-        .trim()
-        .to_owned();
-    let (hostname, machine_id, os, kernel) = host_facts(fs);
-    let req = EnrollRequest {
-        token,
-        hostname: cfg.hostname.clone().unwrap_or(hostname),
-        machine_id,
-        os,
-        kernel,
-        version: VERSION.into(),
-    };
-    loop {
-        match transport.enroll(&req).await {
-            Ok(r) => {
-                let id = Identity {
-                    agent_id: r.agent_id,
-                    secret: r.secret,
-                };
-                write_private(&path, &serde_json::to_vec(&id)?)?;
-                // The token is spent; leave nothing reusable behind.
-                if let Err(e) = std::fs::remove_file(&cfg.enroll_token_file) {
-                    tracing::warn!(error = %e, "could not remove the spent enrollment token file");
-                }
-                tracing::info!(agent_id = %id.agent_id, "enrolled");
-                return Ok((id, Some((r.policy, r.policy_version))));
-            }
-            Err(e) if matches!(status_of(&e), Some(400 | 401 | 403)) => {
-                bail!("enrollment refused: {e}");
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "enrollment failed; retrying in 30 seconds");
-                tokio::time::sleep(Duration::from_secs(30)).await;
-            }
-        }
-    }
-}
-
-fn save_policy(dir: &Path, p: &Policy, version: &str) {
-    let v = serde_json::json!({"policy": p, "version": version});
-    if let Err(e) = write_private(&dir.join("policy.json"), v.to_string().as_bytes()) {
-        tracing::warn!(error = %e, "could not save the policy");
-    }
-}
-
-fn cached_policy(dir: &Path) -> Option<(Policy, String)> {
-    let v: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(dir.join("policy.json")).ok()?).ok()?;
-    Some((
-        serde_json::from_value(v["policy"].clone()).ok()?,
-        v["version"].as_str()?.to_owned(),
-    ))
-}
-
-async fn resolve_server(cfg: &AgentConfig) -> Vec<SocketAddr> {
-    let (host, port) = cfg.server_host_port();
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        return vec![SocketAddr::new(ip, port)];
-    }
-    match tokio::net::lookup_host((host.as_str(), port)).await {
-        Ok(a) => a.collect(),
-        Err(e) => {
-            tracing::warn!(error = %e, "resolving the SOC server failed");
-            Vec::new()
-        }
-    }
-}
 
 /// Starts every collector thread.
 fn start_collectors(shared: &Arc<Shared>, state_dir: &Path) {
@@ -311,36 +209,9 @@ async fn run_command(
             tracing::error!(error = %e, "re-pinning the server address failed");
         }
     }
-    let mut status = outcome.status();
-    let mut output = outcome.output;
-    if let Some(data) = outcome.file {
-        match transport.upload(&cmd.id, data).await {
-            Ok(file) => output["file"] = file,
-            Err(e) => {
-                status = "failed";
-                output["error"] = format!("the result file did not upload: {e}").into();
-            }
-        }
-    }
-    let result = CommandResult {
-        status: status.into(),
-        output,
-    };
-    // A result that cannot be delivered now is retried for a few minutes;
-    // the server expires the command after that anyway.
-    for attempt in 0..10 {
-        match transport.result(&cmd.id, &result).await {
-            Ok(_) => return,
-            Err(e) if matches!(status_of(&e), Some(404 | 409)) => {
-                tracing::warn!(command = %cmd.id, error = %e, "the server no longer wants this result");
-                return;
-            }
-            Err(e) => {
-                tracing::warn!(command = %cmd.id, attempt, error = %e, "sending the result failed");
-                tokio::time::sleep(Duration::from_secs(30)).await;
-            }
-        }
-    }
+    transport
+        .answer(&cmd.id, outcome.ok, outcome.output, outcome.file)
+        .await;
 }
 
 pub async fn run(cfg: AgentConfig) -> anyhow::Result<()> {
@@ -355,35 +226,26 @@ pub async fn run(cfg: AgentConfig) -> anyhow::Result<()> {
         return Ok(());
     }
     let fs = ProcFs::system();
-    let transport = Arc::new(Transport::new(&cfg)?);
-    let (ident, enrolled) = identity(&cfg, &transport, &fs).await?;
-    transport.set_identity(&ident.agent_id, &ident.secret);
+    let transport = Arc::new(Transport::open(cfg.server(), cfg.ca_file.as_deref())?);
+    let (agent_id, policy, mut version) =
+        identity::sign_in(&transport, &cfg.state_dir, &cfg.enroll_token_file, || {
+            cfg.host()
+        })
+        .await?;
     if let Some(u) = &updater {
         u.report(&transport).await;
     }
 
-    let (policy, mut version) = match enrolled {
-        Some(p) => p,
-        None => match transport.policy().await {
-            Ok(p) => p,
-            Err(e) => {
-                tracing::warn!(error = %e, "fetching the policy failed; using the saved one");
-                cached_policy(&cfg.state_dir).unwrap_or_default()
-            }
-        },
-    };
-    save_policy(&cfg.state_dir, &policy, &version);
-
     let stats = Arc::new(Stats::default());
     let (tx, mut rx) = mpsc::channel::<Event>(50_000);
     let sink = EventSink::new(tx, stats.clone());
-    let table = ProcessTable::new(fs.clone(), &ident.agent_id, policy.fim.hash_max_bytes);
+    let table = ProcessTable::new(fs.clone(), &agent_id, policy.fim.hash_max_bytes);
     let sensor_policy = policy.sensor.clone();
     let sensor_edge = policy.edge_filter.clone();
     let mut edge = crate::edge::EdgeGate::new(&policy, &stats);
     let shared = Shared::new(policy, table, sink.clone());
 
-    let server = resolve_server(&cfg).await;
+    let server = transport.addresses().await;
     let runner = SystemRunner;
     if isolate::enforce(&runner, &cfg.state_dir, OffsetDateTime::now_utc(), true).is_some() {
         transport.pin(Some(&server))?;
@@ -418,7 +280,7 @@ pub async fn run(cfg: AgentConfig) -> anyhow::Result<()> {
             shared.clone(),
             transport.clone(),
             cfg.state_dir.clone(),
-            ident.agent_id.clone(),
+            agent_id.clone(),
             server.clone(),
         );
         // One command at a time, in the order the server sent them.
@@ -448,7 +310,7 @@ pub async fn run(cfg: AgentConfig) -> anyhow::Result<()> {
     let mut iso_check = tokio::time::interval(Duration::from_secs(10));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut was_isolated = isolate::load(&cfg.state_dir).is_some();
-    tracing::info!(agent_id = %ident.agent_id, "agent running");
+    tracing::info!(agent_id = %agent_id, "agent running");
 
     loop {
         tokio::select! {
@@ -493,6 +355,7 @@ pub async fn run(cfg: AgentConfig) -> anyhow::Result<()> {
                 };
                 match transport.heartbeat(&hbody).await {
                     Ok(r) => {
+                        identity::mark_contact(&cfg.state_dir);
                         if let Some(u) = &updater {
                             u.heartbeat_ok();
                             if u.tick() {
@@ -522,7 +385,7 @@ pub async fn run(cfg: AgentConfig) -> anyhow::Result<()> {
                         if r.policy_version != version {
                             match transport.policy().await {
                                 Ok((p, v)) => {
-                                    save_policy(&cfg.state_dir, &p, &v);
+                                    identity::save_policy(&cfg.state_dir, &p, &v);
                                     edge = crate::edge::EdgeGate::new(&p, &stats);
                                     shared.set_policy(p);
                                     tracing::info!(version = %v, "policy updated");
@@ -533,7 +396,7 @@ pub async fn run(cfg: AgentConfig) -> anyhow::Result<()> {
                         }
                     }
                     Err(e) if status_of(&e) == Some(401) => {
-                        tracing::error!("the server refused this agent's identity; it was revoked or the server was reset. Remove identity.json and enroll again with a new token");
+                        tracing::error!("the server refused this agent's identity; it was revoked or the server was reset. Run the install command from the console again with a new token");
                     }
                     Err(e) => tracing::warn!(error = %e, "heartbeat failed"),
                 }

@@ -24,8 +24,20 @@ struct Cli {
 enum Cmd {
     /// Run the agent (the default).
     Run,
-    /// Check the configuration and print what the agent would use.
+    /// Check the configuration, print what the agent would use, and ask whether the server answers.
     Check,
+    /// Install this computer's agent, or update it: enroll with the server, start the service
+    /// and wait until the server has heard from it.
+    Install(secops_enroll::JoinArgs),
+    /// Stop and remove the agent, and take back what it put on this computer.
+    Uninstall {
+        /// Also delete its settings, identity and data, quarantined files included.
+        #[arg(long)]
+        purge: bool,
+        /// Make the changes without asking.
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// The decoy listener process the agent starts itself; not for people.
     #[command(name = "deception-child", hide = true)]
     DeceptionChild,
@@ -42,11 +54,14 @@ fn builtin_sensor() -> Option<Box<dyn secops_agent::sensor::Sensor>> {
 #[cfg(not(windows))]
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    if matches!(cli.cmd, Some(Cmd::DeceptionChild)) {
+    let cmd = match cli.cmd.unwrap_or(Cmd::Run) {
         // Before anything else: the child reads its settings from stdin,
         // not the agent's configuration file, and logs nothing.
-        return secops_agent::deceive::child::main();
-    }
+        Cmd::DeceptionChild => return secops_agent::deceive::child::main(),
+        Cmd::Install(args) => return secops_agent::install::install(&args),
+        Cmd::Uninstall { purge, yes } => return secops_agent::install::uninstall(purge, yes),
+        cmd => cmd,
+    };
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
@@ -57,10 +72,8 @@ fn main() -> anyhow::Result<()> {
     if let Some(s) = builtin_sensor() {
         secops_agent::sensor::install(s);
     }
-    match cli.cmd.unwrap_or(Cmd::Run) {
+    match cmd {
         Cmd::Check => {
-            let (host, port) = cfg.server_host_port();
-            println!("server {host} port {port}");
             println!("state {}", cfg.state_dir.display());
             println!("enrolled {}", cfg.state_dir.join("identity.json").exists());
             println!(
@@ -71,10 +84,9 @@ fn main() -> anyhow::Result<()> {
                     (true, None) => "enabled but not built in".to_owned(),
                 }
             );
-            Ok(())
+            cfg.reach()
         }
-        Cmd::DeceptionChild => unreachable!("handled above"),
-        Cmd::Run => {
+        _ => {
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
                 .max_blocking_threads(8)

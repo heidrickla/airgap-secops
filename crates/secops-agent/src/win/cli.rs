@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::Context;
 use clap::{Parser, Subcommand};
+
+use secops_enroll::JoinArgs;
 
 use crate::config::{AgentConfig, DEFAULT_PATH};
 
@@ -30,19 +31,18 @@ enum Cmd {
     Service,
     /// Check the configuration and print the channels this host would collect.
     Check,
-    /// Install and start the service from this executable (run as Administrator).
-    /// With --server-url it first writes a configuration for a new host and
-    /// takes the enrollment token from the AIRGAP_ENROLL_TOKEN variable.
-    Install {
-        /// The SOC server, `https://host:port`, for a host with no configuration yet.
+    /// Install this computer's agent, or update it: enroll with the server, start the service
+    /// and wait until the server has heard from it (run as administrator).
+    Install(JoinArgs),
+    /// Stop and remove the agent, and take back what it put on this computer.
+    Uninstall {
+        /// Also delete its settings, identity and data, quarantined files included.
         #[arg(long)]
-        server_url: Option<String>,
-        /// The PEM certificate the server's must chain to; copied beside the config.
-        #[arg(long, requires = "server_url")]
-        ca_file: Option<PathBuf>,
+        purge: bool,
+        /// Make the changes without asking.
+        #[arg(short, long)]
+        yes: bool,
     },
-    /// Stop and remove the service, and lift any isolation it left in place.
-    Uninstall,
 }
 
 fn logging(to_file: Option<PathBuf>) {
@@ -91,11 +91,7 @@ pub fn main() -> anyhow::Result<()> {
                 &secops_core::agent::WindowsPolicy::default(),
                 &super::sys::evt::EvtCatalog,
             );
-            println!(
-                "configuration {} is valid; server {}",
-                cli.config.display(),
-                cfg.server_url
-            );
+            println!("configuration {} is valid", cli.config.display());
             for c in &s.channels {
                 println!("collect  {}", c.name);
             }
@@ -105,84 +101,9 @@ pub fn main() -> anyhow::Result<()> {
             for (n, why) in &s.missing {
                 println!("MISSING  {n}: {why}");
             }
-            Ok(())
+            cfg.reach()
         }
-        Cmd::Install {
-            server_url,
-            ca_file,
-        } => {
-            let root = super::config::program_data();
-            std::fs::create_dir_all(&root)?;
-            // The folder is restricted before a token or key is written into it.
-            super::sys::acl::restrict(&root).context("restricting the agent folder")?;
-            if let Some(url) = server_url {
-                first_install(&root, &cli.config, &url, ca_file.as_deref())?;
-            }
-            let cfg = AgentConfig::load(&cli.config)?;
-            std::fs::create_dir_all(&cfg.state_dir)?;
-            let exe = std::env::current_exe()?;
-            super::sys::service::install(&exe, &cli.config)?;
-            println!("service {} installed and started", super::SERVICE_NAME);
-            Ok(())
-        }
-        Cmd::Uninstall => {
-            let removed = super::sys::service::uninstall()?;
-            // An uninstalled agent must not leave the host cut off.
-            super::respond::isolate::remove_rules(&super::runner::SystemRunner);
-            if let Ok(cfg) = AgentConfig::load(&cli.config) {
-                let _ = std::fs::remove_file(cfg.state_dir.join("isolation.json"));
-            }
-            println!(
-                "{}",
-                if removed {
-                    "service removed"
-                } else {
-                    "the service was not installed"
-                }
-            );
-            Ok(())
-        }
+        Cmd::Install(args) => super::install::install(&args),
+        Cmd::Uninstall { purge, yes } => super::install::uninstall(purge, yes),
     }
-}
-
-/// Writes the configuration, CA and token of a host enrolled for the first
-/// time. An existing configuration is left alone: install again without
-/// --server-url to keep it, or remove it first.
-fn first_install(
-    root: &std::path::Path,
-    config: &std::path::Path,
-    url: &str,
-    ca: Option<&std::path::Path>,
-) -> anyhow::Result<()> {
-    use anyhow::bail;
-    if config.exists() {
-        bail!(
-            "{} exists; run install without --server-url to use it, or remove it first",
-            config.display()
-        );
-    }
-    let token = std::env::var(super::config::TOKEN_ENV).unwrap_or_default();
-    let token = token.trim();
-    if token.is_empty() {
-        bail!(
-            "set {} to the enrollment token from the Endpoints page",
-            super::config::TOKEN_ENV
-        );
-    }
-    let text = super::config::first_config(url, ca.is_some(), root)?;
-    if let Some(ca) = ca {
-        let pem = std::fs::read(ca).with_context(|| format!("reading {}", ca.display()))?;
-        if !pem.windows(27).any(|w| w == b"-----BEGIN CERTIFICATE-----") {
-            bail!("{} is not a PEM certificate", ca.display());
-        }
-        std::fs::write(root.join("ca.pem"), pem)?;
-    }
-    std::fs::write(root.join("enroll.token"), format!("{token}\n"))?;
-    std::fs::write(config, text)?;
-    println!(
-        "configuration written to {} (token {} characters)",
-        config.display(),
-        token.len()
-    );
-    Ok(())
 }

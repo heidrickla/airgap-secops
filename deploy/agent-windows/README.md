@@ -8,8 +8,6 @@ The binary is not code-signed. SmartScreen may say it is from an unknown publish
 
 | File | What it is |
 |---|---|
-| `install.ps1` | Copies the agent to `C:\Program Files\airgap-agent`, writes the configuration and installs the service. |
-| `uninstall.ps1` | Removes the service and any isolation rules; `-Purge` also deletes the data folder. |
 | `prepare-host.ps1` | Turns on the audit policy, command-line capture, PowerShell logging and log sizes the agent relies on, and installs or updates Sysmon when you give it Sysmon and a configuration. Run by an administrator; the agent never runs it. |
 | `agent.toml` | A sample configuration with every setting explained. |
 
@@ -23,16 +21,12 @@ On Windows with the MSVC toolchain: `cargo build --release -p secops-agent`. The
 
 ## Install
 
-1. Prepare the host once: `.\prepare-host.ps1 -WhatIf` lists the changes, then run it without `-WhatIf`. Add `-SysmonExe .\Sysmon64.exe -SysmonConfig <file> -AcceptSysmonEula` to install Sysmon. Sysmon comes from Microsoft Sysinternals under its own license; for a configuration, SwiftOnSecurity's `sysmon-config` or Olaf Hartong's `sysmon-modular` (both MIT) are good starting points. Neither is included here. Group Policy can apply the same settings; the script names each GPO path.
-2. On the airgap-secops server, put `airgap-agent.exe` (and the server's CA as `ca.pem`, when its certificate is from a private CA) in `<data_dir>/agent-installers/`. They then appear under Endpoints, Install an agent, with their SHA-256.
-3. An admin creates an enrollment token under Endpoints.
-4. On the host, in PowerShell run as Administrator, either:
-   - paste the command from Install an agent (with the token filled in). It downloads the agent and CA, refuses them unless each SHA-256 matches the page, copies them to `C:\Program Files\airgap-agent`, and runs `airgap-agent.exe install`; or
-   - copy the files over yourself and run `.\install.ps1 -Exe .\airgap-agent.exe -ServerUrl https://secops.example:8443 -CaFile .\ca.pem`. It prompts for the token without echoing it.
+1. Prepare the host once, if you want the full telemetry: `.\prepare-host.ps1 -WhatIf` lists the changes, then run it without `-WhatIf`. Add `-SysmonExe .\Sysmon64.exe -SysmonConfig <file> -AcceptSysmonEula` to install Sysmon. Sysmon comes from Microsoft Sysinternals under its own license; for a configuration, SwiftOnSecurity's `sysmon-config` or Olaf Hartong's `sysmon-modular` (both MIT) are good starting points. Neither is included here. Group Policy can apply the same settings; the script names each GPO path.
+2. Add the host from Endpoints in the console, as in [the setup guide](../../docs/SETUP.md#4-add-computers).
 
-When the server uses a private CA that Windows does not trust yet, the pasted command turns certificate checks off for its two downloads only and relies on the SHA-256 checks instead. The agent itself trusts only `ca.pem` for its connection to the server.
+When the server's certificate comes from a private CA, the pasted command turns certificate checks off for its two downloads only and relies on the SHA-256 checks instead. The agent itself trusts only `ca.pem` for its connection to the server.
 
-The token never appears on a command line: Security 4688 and Sysmon 1 record command lines, and the agent sends them to the server. It is passed in the `AIRGAP_ENROLL_TOKEN` environment variable or typed at a prompt, written to `C:\ProgramData\airgap-agent\enroll.token` after that folder is limited to SYSTEM and Administrators, and deleted once the agent has enrolled. PowerShell script block logging does record a pasted command, token included, so give tokens one use and a short lifetime.
+The token is typed at a hidden prompt or read from the file named with `--token-file`. It is never on a command line or in the environment: Security 4688 and Sysmon 1 record command lines, PowerShell logging records pasted commands, and the agent sends them to the server.
 
 `airgap-agent.exe check` prints the channels the agent will collect on this host and which are missing.
 
@@ -42,7 +36,7 @@ The token never appears on a command line: Security 4688 and Sysmon 1 record com
 |---|---|
 | `C:\Program Files\airgap-agent\airgap-agent.exe` | The agent. |
 | `C:\ProgramData\airgap-agent\agent.toml` | Configuration. |
-| `C:\ProgramData\airgap-agent\ca.pem`, `enroll.token` | Server CA; the token until enrollment. |
+| `C:\ProgramData\airgap-agent\ca.pem` | Server CA, when its certificate needs one. |
 | `C:\ProgramData\airgap-agent\state\` | Identity, event buffer, bookmarks per channel, quarantine, isolation state, the process ledger, `agent.log`. |
 
 The whole `C:\ProgramData\airgap-agent` tree is limited to SYSTEM and Administrators (protected DACL, inheritance cut), set by `install` before anything secret is written.
@@ -86,10 +80,10 @@ Canary files are planted in the folders the policy names (`ransomware_paths`, `c
 
 ## Uninstall
 
-`.\uninstall.ps1` stops and deletes the service, lifts isolation and removes `C:\Program Files\airgap-agent`. `C:\ProgramData\airgap-agent` is kept; `-Purge` deletes it, including quarantined files, for good. Revoke the agent under Endpoints if the host will not come back.
+`airgap-agent.exe uninstall` stops and deletes the service, lifts isolation, takes back the canary files and removes `C:\Program Files\airgap-agent`. The program that runs the removal moves to `C:\Windows\Temp` and Windows deletes it at the next start. `C:\ProgramData\airgap-agent` is kept; `--purge` deletes it, including quarantined files, for good. Revoke the agent under Endpoints if the host will not come back.
 
 ## Scope
 
 - Telemetry comes from the event logs and Sysmon; the agent loads no kernel driver.
 - Isolation uses Windows Firewall rules (`netsh advfirewall`).
-- Install is by `install.ps1` or the pasted command; there is no MSI.
+- `airgap-agent.exe install` is the installer; there is no MSI.

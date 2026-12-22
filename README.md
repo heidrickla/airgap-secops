@@ -8,7 +8,7 @@ Airgap SecOps is a self-hosted security console that brings logs, endpoint activ
 
 ## Install on one Linux server
 
-Start with an x86-64 server running systemd and glibc 2.35 or newer. The package includes the server, web console, detection rules and playbooks. You can sign in locally and search events without a cloud account, identity provider or Graylog.
+Start with an x86-64 server running systemd and glibc 2.35 or newer. The package includes the server, web console, detection rules, playbooks and the agent and sensor programs for your other computers. You can sign in locally and search events without a cloud account, identity provider or Graylog.
 
 Download the package and checksum for your system into the same folder. Run the command in that folder. It verifies the download before installing.
 
@@ -50,6 +50,16 @@ In Sources, choose Copy command under Test a log source. Run it in the server te
 ![Sources on a new Ubuntu server with four local listeners and one received syslog event](docs/shots/setup-sources.png)
 
 [Download the one-page guide](https://github.com/heidrickla/airgap-secops/releases/download/v0.2.0/Airgap-SecOps-setup.pdf) for the installation commands and first sign-in check.
+
+## Add a computer
+
+1. In the console, open Endpoints and choose Windows, Linux or Network sensor under Add a computer.
+2. Copy the command and paste it on that computer: into PowerShell opened as administrator on Windows, into a terminal on Linux.
+3. Choose Create a token in the console and paste the token when the computer asks for it.
+
+The command checks the program's SHA-256 before running it. The installer tests the connection to the server, lists its changes and asks before making them. The computer then appears under Agents. A network sensor runs on a Linux computer connected to a mirror port of your switch, and also asks which interface to listen on.
+
+To remove it, run `sudo airgap-agent uninstall` or `sudo airgap-sensor uninstall`. On Windows, run `& "C:\Program Files\airgap-agent\airgap-agent.exe" uninstall` in PowerShell as administrator. The [setup guide](docs/SETUP.md#4-add-computers) covers changes, upgrades and unattended installs.
 
 ## Investigate failed sign-ins
 
