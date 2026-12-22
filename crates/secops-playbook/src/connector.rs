@@ -158,7 +158,7 @@ impl ConnectorBackend for HttpBackend {
             .to_ascii_uppercase()
             .parse()
             .map_err(|_| format!("{method:?} is not an HTTP method"))?;
-        let client = reqwest::blocking::Client::builder()
+        let client = secops_tls::blocking_client()
             .no_proxy()
             .timeout(Duration::from_secs(10))
             .build()

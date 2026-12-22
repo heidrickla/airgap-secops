@@ -2,7 +2,7 @@
 //! The bearer token belongs only on the configured Home Assistant service.
 
 use crate::{Connector, ConnectorBackend, ConnectorCall, Operation};
-use reqwest::{Certificate, Url, blocking::Client, redirect::Policy};
+use reqwest::{Certificate, Url, redirect::Policy};
 use serde_json::{Value, json};
 use std::io::Read;
 use std::time::Duration;
@@ -58,7 +58,7 @@ impl ConnectorBackend for HomeAssistant {
             .ok_or("Home Assistant needs a token")?;
         let mut url = origin(&c.base_url)?;
         url.set_path("/api/services/persistent_notification/create");
-        let mut builder = Client::builder()
+        let mut builder = secops_tls::blocking_client()
             .no_proxy()
             .redirect(Policy::none())
             .timeout(Duration::from_secs(10));

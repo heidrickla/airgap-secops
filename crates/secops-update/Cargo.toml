@@ -19,9 +19,10 @@ required-features = ["helper"]
 default = ["helper"]
 # The root helper and the bundle tool: server self-update (SQLite backup), HTTPS to the
 # server, the command line. The server and the agent use the library without it.
-helper = ["dep:rusqlite", "dep:reqwest", "dep:clap", "dep:tracing-subscriber"]
+helper = ["dep:rusqlite", "dep:reqwest", "dep:secops-tls", "dep:clap", "dep:tracing-subscriber"]
 
 [dependencies]
+secops-tls = { workspace = true, features = ["blocking"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
@@ -37,7 +38,7 @@ rusqlite = { workspace = true, optional = true }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, optional = true }
 reqwest = { workspace = true, features = ["blocking"], optional = true }
-# Ed25519 for release signatures; already in the tree through rustls.
+# Ed25519 for release signatures.
 ring = "0.17"
 # The Arch news RSS feed.
 roxmltree = "0.21"

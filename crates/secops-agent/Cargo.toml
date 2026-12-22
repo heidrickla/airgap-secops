@@ -10,6 +10,7 @@ name = "airgap-agent"
 path = "src/main.rs"
 
 [dependencies]
+secops-tls.workspace = true
 secops-core.workspace = true
 secops-ndr.workspace = true
 secops-emulate = { path = "../secops-emulate" }

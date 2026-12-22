@@ -10,6 +10,7 @@ license.workspace = true
 mock = []
 
 [dependencies]
+secops-tls = { workspace = true, features = ["blocking"] }
 secops-playbook.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
 rustls.workspace = true

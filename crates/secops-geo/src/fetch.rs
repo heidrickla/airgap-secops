@@ -43,7 +43,7 @@ pub fn fetch_dbip(
     today: Date,
     opts: &FetchOptions,
 ) -> Result<(String, Vec<u8>), GeoError> {
-    let mut b = reqwest::blocking::Client::builder()
+    let mut b = secops_tls::blocking_client()
         .timeout(opts.timeout)
         .connect_timeout(Duration::from_secs(20))
         .user_agent(concat!("airgap-secops/", env!("CARGO_PKG_VERSION")));

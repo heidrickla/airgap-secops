@@ -163,7 +163,7 @@ impl Poster {
                 cfg.token_file.display()
             );
         }
-        let mut b = reqwest::Client::builder().timeout(Duration::from_secs(30));
+        let mut b = secops_tls::client().timeout(Duration::from_secs(30));
         if let Some(ca) = &cfg.ca_file {
             let pem = std::fs::read(ca).with_context(|| format!("reading {}", ca.display()))?;
             for c in reqwest::Certificate::from_pem_bundle(&pem).context("parsing the CA bundle")? {

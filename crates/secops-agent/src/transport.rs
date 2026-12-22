@@ -44,7 +44,7 @@ fn build(
     ca: Option<&reqwest::Certificate>,
     pin: Option<(&str, &[SocketAddr])>,
 ) -> anyhow::Result<reqwest::Client> {
-    let mut b = reqwest::Client::builder()
+    let mut b = secops_tls::client()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(300))
         .user_agent(concat!("airgap-agent/", env!("CARGO_PKG_VERSION")))

@@ -154,20 +154,18 @@ impl GraylogReader {
         ca_pem: Option<&[u8]>,
         timeout: Duration,
     ) -> Result<GraylogReader> {
-        let mut b = reqwest::Client::builder()
-            .timeout(timeout)
-            .default_headers({
-                let mut h = reqwest::header::HeaderMap::new();
-                h.insert(
-                    "X-Requested-By",
-                    reqwest::header::HeaderValue::from_static("airgap-secops"),
-                );
-                h.insert(
-                    reqwest::header::ACCEPT,
-                    reqwest::header::HeaderValue::from_static("application/json"),
-                );
-                h
-            });
+        let mut b = secops_tls::client().timeout(timeout).default_headers({
+            let mut h = reqwest::header::HeaderMap::new();
+            h.insert(
+                "X-Requested-By",
+                reqwest::header::HeaderValue::from_static("airgap-secops"),
+            );
+            h.insert(
+                reqwest::header::ACCEPT,
+                reqwest::header::HeaderValue::from_static("application/json"),
+            );
+            h
+        });
         if let Some(pem) = ca_pem {
             for cert in reqwest::Certificate::from_pem_bundle(pem)
                 .map_err(|e| IntegrityError::Witness(format!("graylog CA: {e}")))?

@@ -8,7 +8,7 @@ Building, testing and changing airgap-secops.
 cargo build --release
 ```
 
-The toolchain is Rust 1.100.1 with the 2024 edition, pinned in `rust-toolchain.toml`. SQLite (bundled), zstd and ring are compiled from source, so a C compiler is the only system requirement. The repository is a Cargo workspace; each crate in `crates/` has one job, described in [DESIGN.md](DESIGN.md#modules-and-their-contracts).
+The toolchain is Rust 1.100.1 with the 2024 edition, pinned in `rust-toolchain.toml`. SQLite (bundled), zstd, ring and AWS-LC are compiled from source, so a C compiler is the only system requirement. The repository is a Cargo workspace; each crate in `crates/` has one job, described in [DESIGN.md](DESIGN.md#modules-and-their-contracts).
 
 | Crate | Holds |
 |---|---|
@@ -20,6 +20,7 @@ The toolchain is Rust 1.100.1 with the 2024 edition, pinned in `rust-toolchain.t
 | `secops-edr`, `secops-ndr`, `secops-hunt`, `secops-emulate`, `secops-validate` | Endpoint and network telemetry, fleet hunting, detection validation |
 | `secops-intel`, `secops-geo`, `secops-crown`, `secops-deceive` | Threat intelligence, geolocation, high-value log sources, decoys |
 | `secops-contain`, `secops-analyst`, `secops-integrity`, `secops-update` | UniFi containment, the local AI analyst, tamper evidence, patching |
+| `secops-tls` | The TLS provider every connection shares: AWS-LC, preferring X25519MLKEM768 |
 | `secops-server`, `secops-agent` | The `airgap-secops` server with its HTTP API; the `airgap-agent` binary |
 
 The `airgap-sensor` binary is built from `secops-ndr`, and `airgap-update` and `airgap-bundle` from `secops-update` with its `helper` feature. The web UI is static files in `ui/` with no build step.

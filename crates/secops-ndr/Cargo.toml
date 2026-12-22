@@ -10,6 +10,7 @@ name = "airgap-sensor"
 path = "src/bin/airgap-sensor.rs"
 
 [dependencies]
+secops-tls.workspace = true
 secops-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -13,6 +13,7 @@ name = "airgap-secops"
 path = "src/main.rs"
 
 [dependencies]
+secops-tls.workspace = true
 secops-core.workspace = true
 secops-store.workspace = true
 secops-query.workspace = true

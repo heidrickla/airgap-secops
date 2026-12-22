@@ -23,6 +23,7 @@ secops-sigma = { path = "crates/secops-sigma" }
 secops-deceive = { path = "crates/secops-deceive" }
 secops-notify = { path = "crates/secops-notify" }
 secops-geo = { path = "crates/secops-geo" }
+secops-tls = { path = "crates/secops-tls" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 yaml_serde = "0.10.7"
@@ -38,7 +39,7 @@ regex = "1"
 uuid = { version = "1", features = ["v7", "serde"] }
 flate2 = "1"
 ipnet = "2"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots-no-provider"] }
 axum = "0.8"
 csv = "1"
 proptest = "1"
@@ -46,7 +47,7 @@ tempfile = "3"
 tantivy = "0.27"
 rhai = { version = "1", features = ["serde"] }
 axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
 rcgen = "0.14"
 argon2 = "0.5"
 rand = "0.9"
@@ -65,4 +66,4 @@ yara-x = { version = "1.25", default-features = false, features = ["constant-fol
 md-5 = "0.10"
 x509-parser = "0.18"
 ring = "0.17"
-lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls", "ring", "webpki-roots"] }
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls", "aws-lc-rs", "webpki-roots"] }

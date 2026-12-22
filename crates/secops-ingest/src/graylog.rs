@@ -146,7 +146,7 @@ impl GraylogPuller {
         let mut headers = HeaderMap::new();
         headers.insert("X-Requested-By", HeaderValue::from_static("airgap-secops"));
         headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
-        let mut builder = reqwest::Client::builder()
+        let mut builder = secops_tls::client()
             .default_headers(headers)
             .timeout(cfg.request_timeout)
             .danger_accept_invalid_certs(cfg.accept_invalid_certs);

@@ -729,7 +729,7 @@ fn without_url(e: &reqwest::Error) -> String {
 }
 
 fn build_http(cfg: &UnifiConfig) -> Result<reqwest::blocking::Client, String> {
-    let mut b = reqwest::blocking::Client::builder()
+    let mut b = secops_tls::blocking_client()
         .no_proxy()
         .timeout(cfg.timeout)
         .redirect(reqwest::redirect::Policy::none());
@@ -754,7 +754,7 @@ impl PinVerifier {
     pub fn new(sha256: [u8; 32]) -> Self {
         PinVerifier {
             sha256,
-            provider: ring_provider(),
+            provider: secops_tls::provider(),
         }
     }
 }
@@ -814,19 +814,15 @@ impl ServerCertVerifier for PinVerifier {
     }
 }
 
-/// ring, as the rest of the workspace and reqwest use it (see main.rs).
-#[allow(deprecated)]
-fn ring_provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
-}
-
 fn pinned_tls(pin: [u8; 32]) -> Result<rustls::ClientConfig, String> {
-    Ok(rustls::ClientConfig::builder_with_provider(ring_provider())
-        .with_safe_default_protocol_versions()
-        .map_err(|e| e.to_string())?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(PinVerifier::new(pin)))
-        .with_no_client_auth())
+    Ok(
+        rustls::ClientConfig::builder_with_provider(secops_tls::provider())
+            .with_safe_default_protocol_versions()
+            .map_err(|e| e.to_string())?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(PinVerifier::new(pin)))
+            .with_no_client_auth(),
+    )
 }
 
 impl UnifiApi for UnifiHttp {

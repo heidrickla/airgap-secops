@@ -188,7 +188,7 @@ fn read_key(feed: &Feed, auth: &Auth) -> Result<Option<String>> {
 }
 
 fn client(opts: &FetchOptions) -> Result<Client> {
-    let mut b = Client::builder()
+    let mut b = secops_tls::blocking_client()
         .timeout(opts.timeout)
         .connect_timeout(StdDuration::from_secs(20))
         .user_agent(concat!("airgap-secops/", env!("CARGO_PKG_VERSION")))

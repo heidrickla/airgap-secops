@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+secops-tls = { workspace = true, features = ["blocking"] }
 secops-core.workspace = true
 rusqlite.workspace = true
 rhai.workspace = true

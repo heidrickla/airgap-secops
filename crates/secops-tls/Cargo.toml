@@ -1,0 +1,16 @@
+[package]
+name = "secops-tls"
+description = "The TLS settings every airgap-secops connection shares: one crypto provider, preferring post-quantum key exchange"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+blocking = ["reqwest/blocking"]
+
+[dependencies]
+reqwest.workspace = true
+rustls.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true

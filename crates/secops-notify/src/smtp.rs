@@ -27,6 +27,7 @@ impl SmtpMailer {
     pub fn new(cfg: &SmtpConfig) -> Result<Self, String> {
         cfg.validate()?;
         let password = cfg.read_password()?;
+        secops_tls::install();
         let tls_params = || -> Result<TlsParameters, String> {
             let mut b = TlsParameters::builder(
                 cfg.host

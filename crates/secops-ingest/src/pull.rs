@@ -145,7 +145,7 @@ pub fn http_client(
     timeout: Duration,
     what: &str,
 ) -> Result<reqwest::Client, IngestError> {
-    let mut builder = reqwest::Client::builder()
+    let mut builder = secops_tls::client()
         .timeout(timeout)
         .user_agent("airgap-secops");
     if let Some(pem) = ca_pem {

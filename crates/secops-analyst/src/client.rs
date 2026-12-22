@@ -94,7 +94,7 @@ impl ModelClient {
             }
             None => None,
         };
-        let mut b = reqwest::Client::builder()
+        let mut b = secops_tls::client()
             .timeout(Duration::from_secs(cfg.timeout_seconds))
             .connect_timeout(Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::none())

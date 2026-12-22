@@ -385,7 +385,7 @@ pub fn client(
     proxy: Option<&str>,
     loopback_insecure: bool,
 ) -> anyhow::Result<reqwest::blocking::Client> {
-    let mut b = reqwest::blocking::Client::builder()
+    let mut b = secops_tls::blocking_client()
         .timeout(Duration::from_secs(120))
         .https_only(false);
     if let Some(ca) = ca {

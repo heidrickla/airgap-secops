@@ -151,8 +151,7 @@ async fn automatic_playbooks_notify_home_assistant_only_on_their_notification_pa
     let dir = tempfile::tempdir().unwrap();
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let pair = secops_server::tls::resolve(None, None, dir.path(), &["127.0.0.1".into()]).unwrap();
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    secops_tls::install();
     let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(&pair.cert, &pair.key)
         .await
         .unwrap();

@@ -139,7 +139,7 @@ pub async fn fetch_if_due(app: &Arc<App>) {
 }
 
 pub async fn fetch(app: &Arc<App>, base: &str) -> Result<BundleRow, String> {
-    let mut b = reqwest::Client::builder().timeout(std::time::Duration::from_secs(600));
+    let mut b = secops_tls::client().timeout(std::time::Duration::from_secs(600));
     if let Some(ca) = &app.cfg.updates.fetch_ca_file {
         let pem = std::fs::read(ca).map_err(|e| e.to_string())?;
         for c in reqwest::Certificate::from_pem_bundle(&pem).map_err(|e| e.to_string())? {

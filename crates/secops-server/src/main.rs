@@ -233,10 +233,7 @@ fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|_| "info,tantivy=warn".into()),
         )
         .init();
-    // One crypto provider for every TLS user in the process (web and Graylog).
-    // ring, as reqwest already uses it; aws-lc-rs would add a C toolchain to the build.
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    secops_tls::install();
     let cli = Cli::parse();
     if let Some(Command::Setup(options)) = cli.command {
         return setup::run(&cli.config, options);

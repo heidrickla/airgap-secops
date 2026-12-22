@@ -183,7 +183,7 @@ impl Pair {
             });
         }
         // Connect locally even when DNS has not been set up yet.
-        let mut client = reqwest::Client::builder()
+        let mut client = secops_tls::client()
             .no_proxy()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
@@ -337,8 +337,7 @@ mod tests {
 
     #[test]
     fn certificate_covers_only_the_requested_name_and_matches_its_key() {
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        secops_tls::install();
         let address = Address::parse("secops.example.org", 443).unwrap();
         let mut pair = Pair::generate(&address.host).unwrap();
         assert!(pair.inspect(&address).is_ok());
