@@ -2,7 +2,7 @@
 
 Airgap SecOps is a self-hosted security console that brings logs, endpoint activity and network traffic together so you can trace an alert from its first event to the response.
 
-[Download the installers](https://github.com/heidrickla/airgap-secops/releases/tag/v0.2.0) · [Setup guide](docs/SETUP.md) · [Console tour](docs/SCREENSHOTS.md)
+[Download the installers](https://github.com/heidrickla/airgap-secops/releases/tag/v0.3.0) · [Setup guide](docs/SETUP.md) · [Console tour](docs/SCREENSHOTS.md)
 
 ![Overview with open incidents, incoming events, recent alerts and the accounts and hosts at highest risk](docs/shots/overview.png)
 
@@ -14,20 +14,20 @@ Download the package and checksum for your system into the same folder. Run the 
 
 | System | Package | Checksum |
 | --- | --- | --- |
-| Arch Linux | [Download .pkg.tar.zst](https://github.com/heidrickla/airgap-secops/releases/download/v0.2.0/airgap-secops-0.2.0-1-x86_64.pkg.tar.zst) | [SHA-256](https://github.com/heidrickla/airgap-secops/releases/download/v0.2.0/airgap-secops-0.2.0-1-x86_64.pkg.tar.zst.sha256) |
-| Debian 13 or Ubuntu 24.04 | [Download .deb](https://github.com/heidrickla/airgap-secops/releases/download/v0.2.0/airgap-secops_0.2.0-1_amd64.deb) | [SHA-256](https://github.com/heidrickla/airgap-secops/releases/download/v0.2.0/airgap-secops_0.2.0-1_amd64.deb.sha256) |
+| Arch Linux | [Download .pkg.tar.zst](https://github.com/heidrickla/airgap-secops/releases/download/v0.3.0/airgap-secops-0.3.0-1-x86_64.pkg.tar.zst) | [SHA-256](https://github.com/heidrickla/airgap-secops/releases/download/v0.3.0/airgap-secops-0.3.0-1-x86_64.pkg.tar.zst.sha256) |
+| Debian 13 or Ubuntu 24.04 | [Download .deb](https://github.com/heidrickla/airgap-secops/releases/download/v0.3.0/airgap-secops_0.3.0-1_amd64.deb) | [SHA-256](https://github.com/heidrickla/airgap-secops/releases/download/v0.3.0/airgap-secops_0.3.0-1_amd64.deb.sha256) |
 
 ### Arch Linux
 
 ```bash
-pkg=airgap-secops-0.2.0-1-x86_64.pkg.tar.zst
+pkg=airgap-secops-0.3.0-1-x86_64.pkg.tar.zst
 sha256sum -c "$pkg.sha256" && sudo pacman -U "./$pkg"
 ```
 
 ### Debian or Ubuntu
 
 ```bash
-pkg=airgap-secops_0.2.0-1_amd64.deb
+pkg=airgap-secops_0.3.0-1_amd64.deb
 sha256sum -c "$pkg.sha256" && sudo apt install "./$pkg"
 ```
 
@@ -49,13 +49,15 @@ In Sources, choose Copy command under Test a log source. Run it in the server te
 
 ![Sources on a new Ubuntu server with four local listeners and one received syslog event](docs/shots/setup-sources.png)
 
-[Download the one-page guide](https://github.com/heidrickla/airgap-secops/releases/download/v0.2.0/Airgap-SecOps-setup.pdf) for the installation commands and first sign-in check.
+[Download the one-page guide](https://github.com/heidrickla/airgap-secops/releases/download/v0.3.0/Airgap-SecOps-setup.pdf) for the installation commands and first sign-in check.
 
 ## Add a computer
 
 1. In the console, open Endpoints and choose Windows, Linux or Network sensor under Add a computer.
 2. Copy the command and paste it on that computer: into PowerShell opened as administrator on Windows, into a terminal on Linux.
 3. Choose Create a token in the console and paste the token when the computer asks for it.
+
+![The Add a computer card with the command for Linux and the button that creates a token](docs/shots/add-computer.png)
 
 The command checks the program's SHA-256 before running it. The installer tests the connection to the server, lists its changes and asks before making them. The computer then appears under Agents. A network sensor runs on a Linux computer connected to a mirror port of your switch, and also asks which interface to listen on.
 

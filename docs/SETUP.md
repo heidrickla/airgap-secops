@@ -9,14 +9,14 @@ Put the package and its matching `.sha256` file from a trusted source in the sam
 ### Arch Linux
 
 ```bash
-pkg=airgap-secops-0.2.0-1-x86_64.pkg.tar.zst
+pkg=airgap-secops-0.3.0-1-x86_64.pkg.tar.zst
 sha256sum -c "$pkg.sha256" && sudo pacman -U "./$pkg"
 ```
 
 ### Debian or Ubuntu
 
 ```bash
-pkg=airgap-secops_0.2.0-1_amd64.deb
+pkg=airgap-secops_0.3.0-1_amd64.deb
 sha256sum -c "$pkg.sha256" && sudo apt install "./$pkg"
 ```
 

@@ -40,11 +40,20 @@ packaging/debian.sh dist/programs dist
 To build the Arch package, bring the Debian package, its adjacent checksum and the packaging script to an Arch environment with base-devel. Run as an ordinary user.
 
 ```bash
-bash packaging/arch.sh dist/airgap-secops_0.2.0-1_amd64.deb dist
+bash packaging/arch.sh dist/airgap-secops_0.3.0-1_amd64.deb dist
 (cd dist && sha256sum -c ./*.sha256)
 ```
 
+`packaging/guide.sh dist` prints the one-page setup guide from `packaging/guide.html` with Chrome, and `packaging/notices.sh dist` lists the crates in the programs with their license texts.
+
 The Arch build checks the Debian package and reuses its server, service and static files. Both installers leave setup to the person at the terminal. Before distribution, follow [SETUP.md](SETUP.md) on clean hosts. Cancel once and check there is no configuration. Then finish setup, sign in, send the Sources test event, look it up in Search, reboot and run `sudo airgap-secops setup --check`. Repeat setup and verify the certificate, integrity key, settings and event survive.
+
+## Release
+
+1. Set the version in `Cargo.toml` and run `cargo update --workspace`. Set it in the package names and download links in `README.md`, `docs/SETUP.md` and this page.
+2. Give the version a dated section in `CHANGELOG.md`. The release notes are that section.
+3. Push the tag `v<version>` to GitHub. `.github/workflows/release.yml` builds the packages, the guide and the notices, checks that every file the README links to is among them, and drafts the release.
+4. Read the draft and publish it.
 
 ## Gates
 

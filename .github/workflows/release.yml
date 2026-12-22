@@ -1,4 +1,4 @@
-# Builds the server's packages for a version tag and drafts its release; a person publishes the draft.
+# Builds the packages, the one-page guide and the notices for a version tag and drafts the release; a person publishes the draft.
 name: Release
 
 on:
@@ -10,8 +10,9 @@ permissions:
 
 jobs:
   debian:
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -33,10 +34,15 @@ jobs:
           cargo install --locked cargo-zigbuild@0.25.1
       - run: packaging/build.sh dist/programs
       - run: packaging/debian.sh dist/programs dist
+      - run: packaging/guide.sh dist
+      - run: packaging/notices.sh dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: debian
-          path: dist/*.deb*
+          path: |
+            dist/*.deb*
+            dist/Airgap-SecOps-setup.pdf
+            dist/THIRD-PARTY-NOTICES.txt
           if-no-files-found: error
 
   arch:
@@ -64,14 +70,27 @@ jobs:
   draft:
     needs: [debian, arch]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
+      - name: Every file the README links to is here
+        run: |
+          grep -oE "releases/download/[^)]+" README.md | sort -u > links
+          test -s links
+          while IFS= read -r link; do
+            [ "${link%/*}" = "releases/download/$GITHUB_REF_NAME" ] && [ -f "dist/${link##*/}" ] || { echo "No such file: $link"; exit 1; }
+          done < links
+      - name: The notes are this version's section of the changelog
+        run: |
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## / {on = ($2 == v); next} on' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes dist/*
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Airgap SecOps $GITHUB_REF_NAME" --notes-file notes.md dist/*

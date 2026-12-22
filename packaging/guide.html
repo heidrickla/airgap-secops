@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Airgap SecOps @VERSION@ | First sign-in on Linux</title>
+<style>
+  @page { size: letter; margin: 0 }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact }
+  body { margin: 0; font: 10pt/1.45 "Liberation Sans", Arial, sans-serif; color: #1f3347 }
+  header { background: #0c1c2e; border-left: 6pt solid #3fd8ff; color: #fff; padding: 20pt 40pt 22pt 32pt }
+  header div { display: flex; justify-content: space-between; font-size: 9pt; color: #b9c8d6 }
+  header b { color: #3fd8ff }
+  h1 { font-size: 21pt; margin: 8pt 0 0 }
+  main { padding: 8pt 40pt 0 68pt; counter-reset: step }
+  h2 { font-size: 13pt; margin: 16pt 0 5pt; color: #0c1c2e; position: relative; counter-increment: step }
+  h2::before { content: "0" counter(step); position: absolute; left: -30pt; font: 12pt "Liberation Mono", monospace; color: #0b5d78 }
+  h3 { font-size: 9.5pt; margin: 8pt 0 4pt; color: #0b5d78 }
+  p { margin: 5pt 0 }
+  code, pre { font: 9pt/1.4 "Liberation Mono", monospace; color: #0c1c2e }
+  pre { margin: 4pt 0; padding: 7pt 9pt; background: #eaf4f7; border-left: 2pt solid #0b5d78; border-radius: 0 4pt 4pt 0 }
+  footer { margin: 16pt 40pt 0 38pt; padding-top: 6pt; border-top: 1px solid #ccd5dc }
+</style>
+<header>
+  <div><b>AIRGAP SECOPS</b><span>@VERSION@-1 / x86-64</span></div>
+  <h1>First sign-in on Linux</h1>
+</header>
+<main>
+  <h2>Install the package for your server</h2>
+  <p>On the server, open a terminal in the folder that holds the package and its matching .sha256 file. Run one pair of commands. If verification fails, get a fresh copy.</p>
+  <h3>Arch Linux</h3>
+  <pre>pkg=airgap-secops-@VERSION@-1-x86_64.pkg.tar.zst
+sha256sum -c "$pkg.sha256" &amp;&amp; sudo pacman -U "./$pkg"</pre>
+  <h3>Debian 13 or Ubuntu 24.04</h3>
+  <pre>pkg=airgap-secops_@VERSION@-1_amd64.deb
+sha256sum -c "$pkg.sha256" &amp;&amp; sudo apt install "./$pkg"</pre>
+  <h2>Run the setup wizard</h2>
+  <pre>sudo airgap-secops setup</pre>
+  <p>Press Enter for the suggested values. For the browser address, enter the server's IP address or a name that resolves to it. Keep port 443 if it is free. With localhost, only a browser on this server can connect.</p>
+  <p>Let setup create the HTTPS certificate. Choose a local administrator name and a unique passphrase of at least 15 characters, which the terminal hides as you type. Start with 30 days of events and local logging. Check the review and type yes.</p>
+  <h2>Sign in and check your first event</h2>
+  <p>Open the URL printed by setup. Compare the SHA-256 fingerprint of the browser's certificate with the one in the terminal and stop if they differ. Sign in as your new administrator.</p>
+  <p>Open Sources and choose Copy command. Run it on the server, then choose View syslog events and look for First SecOps event.</p>
+  <h2>Add a computer</h2>
+  <p>Open Endpoints and choose Windows, Linux or Network sensor. Paste the command on that computer: into PowerShell opened as administrator on Windows, into a terminal on Linux. Choose Create a token and paste the token when asked.</p>
+</main>
+<footer>
+  <h3>Find your URL or check the service</h3>
+  <code>sudo airgap-secops setup --check</code>
+  <p>Offline guide: <code>/usr/share/doc/airgap-secops/SETUP.md</code></p>
+</footer>
+</html>

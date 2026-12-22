@@ -1,8 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-22)
 
-- Add a Windows or Linux computer with one command copied from Endpoints. The server's package carries the agent and sensor programs for x86-64 and arm64 Linux and x86-64 Windows, and offers its own CA certificate.
-- `airgap-agent install` tests the server's address and certificate and asks for the enrollment token at a hidden prompt, says in one sentence what is wrong, and puts everything back when a step fails. `airgap-agent uninstall` leaves nothing running.
-- `airgap-sensor setup` lists the interfaces to listen on, enrolls the sensor with its own identity in place of the shared ingest token, and shows it under Endpoints. A sensor configured with the ingest token keeps working.
-- The scripts `deploy/agent/install.sh`, `deploy/sensor/install.sh` and `deploy/agent-windows/install.ps1` and `uninstall.ps1` are replaced by these commands. The `AIRGAP_ENROLL_TOKEN` environment variable is no longer read.
+Add Windows and Linux computers and network sensors to the console with one command each.
+
+To install for the first time, download the package for your system with its `.sha256` file and follow the [setup guide](https://github.com/heidrickla/airgap-secops/blob/v0.3.0/docs/SETUP.md). `Airgap-SecOps-setup.pdf` has the same steps on one page.
+
+### Before you upgrade
+
+- Install the new package, then restart the service and check it with the [upgrade instructions](https://github.com/heidrickla/airgap-secops/blob/v0.3.0/docs/SETUP.md#upgrades-and-recovery). Accounts, settings, keys and events are kept.
+- When you renew a certificate that Airgap SecOps made itself, the new one has a new CA, and the computers you have added stop trusting the server. Paste a new install command from Endpoints on every one of them. They keep their identity and need no token.
+- `deploy/agent/install.sh`, `deploy/sensor/install.sh` and `deploy/agent-windows/install.ps1` and `uninstall.ps1` are replaced by the commands below, and the `AIRGAP_ENROLL_TOKEN` environment variable is no longer read.
+
+### Added
+
+- Endpoints has an Add a computer card with a command for Windows, Linux or a network sensor. The command downloads the program from your server and checks its SHA-256 before running it. The server's package carries the programs for x86-64 and arm64 Linux and x86-64 Windows.
+- `airgap-agent install` tests the server's address and certificate, asks for the enrollment token at a hidden prompt, says in one sentence what is wrong, and puts everything back when a step fails. `airgap-agent uninstall` leaves nothing running.
+- `airgap-sensor setup` lists the interfaces to listen on and enrolls the sensor with its own identity in place of the shared ingest token. The sensor appears under Endpoints. A sensor configured with the ingest token keeps working.
+- Every connection prefers the post-quantum key exchange X25519MLKEM768 and falls back to classical key exchange with systems that lack it.
+- `deploy/logship/setup.sh` ships the journal of Debian and Ubuntu hosts through rsyslog.
+
+### Fixed
+
+- The hardened Arch appliances no longer fill their firewall log with broadcast packets, or a sensor's log with martian packets from its mirror port.
+- Wasmtime is updated to 48.0.12, which fixes RUSTSEC-2026-0691, RUSTSEC-2026-0692 and RUSTSEC-2026-0693 in YARA scanning.
