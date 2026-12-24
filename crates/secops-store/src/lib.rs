@@ -399,13 +399,10 @@ impl Store {
             let Some(part) = self.partition(day, false)? else {
                 continue;
             };
-            let mut bytes = 0;
-            for entry in std::fs::read_dir(self.root.join(day_name(day)))? {
-                let meta = entry?.metadata()?;
-                if meta.is_file() {
-                    bytes += meta.len();
-                }
-            }
+            // Retention can delete the day while it is read.
+            let Some(bytes) = present(file_bytes(&self.root.join(day_name(day))))? else {
+                continue;
+            };
             out.push(DayStats {
                 day,
                 events: part.reader.searcher().num_docs(),
@@ -529,5 +526,62 @@ impl Store {
             .and_then(|v| v.as_str())
             .unwrap_or("{}");
         Ok(serde_json::from_str(json)?)
+    }
+}
+
+/// `None` for what is not there.
+fn present<T>(r: std::io::Result<T>) -> std::io::Result<Option<T>> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Bytes of the files directly in `dir`. The writer deletes merged segment files at any time, so a
+/// file listed and then gone counts nothing.
+fn file_bytes(dir: &Path) -> std::io::Result<u64> {
+    let mut bytes = 0;
+    for entry in std::fs::read_dir(dir)? {
+        if let Some(meta) = present(entry?.metadata())?
+            && meta.is_file()
+        {
+            bytes += meta.len();
+        }
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_deleted_while_they_are_counted_are_no_error() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("kept"), [0; 7]).unwrap();
+        let done = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    for i in 0..50 {
+                        std::fs::write(dir.path().join(i.to_string()), []).unwrap();
+                    }
+                    for i in 0..50 {
+                        std::fs::remove_file(dir.path().join(i.to_string())).unwrap();
+                    }
+                }
+            });
+            let counted: Vec<_> = (0..3000).map(|_| file_bytes(dir.path())).collect();
+            done.store(true, Ordering::Relaxed);
+            for c in counted {
+                assert_eq!(c.unwrap(), 7);
+            }
+        });
+        assert!(
+            present(file_bytes(&dir.path().join("gone")))
+                .unwrap()
+                .is_none()
+        );
     }
 }

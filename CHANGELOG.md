@@ -9,6 +9,7 @@
 ### Fixed
 
 - A computer starting up no longer raises "Audit logging stopped or logs cleared". Turning auditing off on a running system still does.
+- The Overview and Sources pages no longer fail now and then while the event store merges its files.
 
 ## 0.3.0 (2026-12-22)
 
