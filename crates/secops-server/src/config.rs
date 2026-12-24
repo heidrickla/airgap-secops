@@ -321,6 +321,7 @@ impl Config {
         cfg.deception.check()?;
         cfg.geo.validate()?;
         cfg.noise.baseline.validate().map_err(anyhow::Error::msg)?;
+        cfg.noise.shared().map_err(anyhow::Error::msg)?;
         anyhow::ensure!(
             cfg.intel.score_floor <= 99,
             "intel.score_floor must be between 0 and 99"
@@ -419,6 +420,22 @@ mod tests {
         assert_eq!(a.thresholds.beacon_score, 90.0);
         let bad: Config = toml::from_str("[ndr]\nknown_good = [\"nope\"]").unwrap();
         assert!(bad.ndr.analytics().is_err());
+    }
+
+    #[test]
+    fn shared_entities_must_be_kind_and_value() {
+        let noise = |v: &str| crate::noise::NoiseConfig {
+            shared_entities: vec![v.into()],
+            ..Default::default()
+        };
+        let ok = noise("ip:10.0.10.5").shared().unwrap();
+        assert_eq!(ok[0].to_string(), "ip:10.0.10.5");
+        assert!(
+            noise("10.0.10.5")
+                .shared()
+                .unwrap_err()
+                .contains("10.0.10.5")
+        );
     }
 
     #[test]

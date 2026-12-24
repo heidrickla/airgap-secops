@@ -16,6 +16,29 @@ use uuid::Uuid;
 /// An entity on more open incidents than this is too common to group on.
 const NOISY_ENTITY_OPEN_INCIDENTS: i64 = 20;
 const GROUPING_WINDOW: Duration = Duration::hours(24);
+/// Accounts every system has. The same name on two machines is two accounts, so sharing
+/// it says nothing about whether two alerts belong together.
+const BUILT_IN_ACCOUNTS: [&str; 8] = [
+    "root",
+    "administrator",
+    "admin",
+    "system",
+    "nt authority\\system",
+    "local service",
+    "network service",
+    "nobody",
+];
+
+/// Whether sharing this entity can put two alerts in one incident. A process is only a
+/// name here (the same machine's process is joined by its storyline key), and `shared`
+/// lists the systems most of the network talks to.
+fn joins_incidents(e: &Entity, shared: &[Entity]) -> bool {
+    match e.kind {
+        EntityKind::Process => false,
+        EntityKind::User if BUILT_IN_ACCOUNTS.contains(&e.value.as_str()) => false,
+        _ => !shared.contains(e),
+    }
+}
 
 pub fn init(conn: &Connection) -> Result<()> {
     conn.execute_batch(
@@ -397,11 +420,12 @@ pub fn get_alert(conn: &Connection, id: Uuid, caller: &Caller) -> Result<Alert> 
 fn find_group(
     conn: &Connection,
     entities: &[Entity],
+    shared: &[Entity],
     now: OffsetDateTime,
 ) -> Result<Option<(i64, i64, String)>> {
     let cutoff = ts(now - GROUPING_WINDOW);
     let mut best: Option<(i64, i64, String)> = None;
-    for e in entities {
+    for e in entities.iter().filter(|e| joins_incidents(e, shared)) {
         let kind = e.kind.as_str();
         let open_count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM case_incident_entities ie
@@ -468,16 +492,18 @@ pub fn ingest_alert(
     alert: &Alert,
     now: OffsetDateTime,
 ) -> Result<IngestOutcome> {
-    ingest_alert_keyed(conn, alert, &[], now)
+    ingest_alert_keyed(conn, alert, &[], &[], now)
 }
 
 /// [`ingest_alert`] with XDR join keys: the alert also joins an open incident
 /// holding one of its storyline roots or Community IDs, whichever match
-/// (entity or key) was updated last, and the incident keeps its keys.
+/// (entity or key) was updated last, and the incident keeps its keys. Entities in
+/// `shared` stay on the alert and its incident but never join two alerts.
 pub fn ingest_alert_keyed(
     conn: &Connection,
     alert: &Alert,
     keys: &[crate::xdr::GroupKey],
+    shared: &[Entity],
     now: OffsetDateTime,
 ) -> Result<IngestOutcome> {
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
@@ -503,7 +529,7 @@ pub fn ingest_alert_keyed(
 
     let entities = sorted_entities(alert.entities.clone());
     let keys = crate::xdr::clean(keys);
-    let by_entity = find_group(&tx, &entities, now)?;
+    let by_entity = find_group(&tx, &entities, shared, now)?;
     let by_key = crate::xdr::find(&tx, &keys, now - GROUPING_WINDOW)?;
     let best = match (by_entity, by_key) {
         (Some(e), Some(k)) => Some(if (k.0, k.1) > (e.0, e.1) { k } else { e }),

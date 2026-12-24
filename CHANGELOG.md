@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Unrelated alerts no longer pile up in one incident. A shared process name or a built-in account such as root no longer joins two alerts, and `shared_entities` under `[noise]` in config.toml names the systems everything talks to, which no longer do either.
+
+### Fixed
+
+- A computer starting up no longer raises "Audit logging stopped or logs cleared". Turning auditing off on a running system still does.
+
 ## 0.3.0 (2026-12-22)
 
 Add Windows and Linux computers and network sensors to the console with one command each.

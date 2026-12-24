@@ -21,12 +21,20 @@ detection:
     - truncate -s 0 /var/log
     - shred /var/log
     - rm -rf /var/log
-  condition: keywords
+  boot:
+    message|contains: state=initialized
+  condition: keywords and not boot
 tests:
   - events:
       - {process: systemd, host: web1, message: "Stopped Security Auditing Service."}
   - events:
       - {process: bash, host: web1, message: "truncate -s 0 /var/log/auth.log"}
+  - events:
+      - {process: kernel, host: web1, message: "audit: type=1305 audit(1798067801.004:12): op=set audit_enabled=0 old=1 auid=1000 res=1"}
   - fires: 0
     events:
       - {process: systemd, host: web1, message: "Started Security Auditing Service."}
+  # The kernel's first audit line at every boot, before auditd starts.
+  - fires: 0
+    events:
+      - {process: kernel, host: web1, message: "audit: type=2000 audit(1798067759.149:1): state=initialized audit_enabled=0 res=1"}

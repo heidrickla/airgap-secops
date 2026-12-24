@@ -257,6 +257,9 @@ suggest_min_false_positives = 3
 dry_run_max_events = 200000
 # Days of hourly filter hit and volume counters kept.
 keep_days = 30
+# Systems most of the network talks to (a DNS server, a proxy, an administrator's computer).
+# Two alerts that share only one of these stay in separate incidents.
+# shared_entities = ["ip:10.0.10.5", "ip:10.0.10.6"]
 
 [noise.baseline]
 # Learned baseline (docs/API.md, "Learned baseline"): alerts of eligible rules

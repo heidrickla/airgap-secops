@@ -637,7 +637,10 @@ impl App {
             }
             let outcome = {
                 let conn = self.db();
-                db::retry_case(|| secops_case::ingest_alert_keyed(&conn, &alert, &keys, now))
+                let shared = &self.noise.shared;
+                db::retry_case(|| {
+                    secops_case::ingest_alert_keyed(&conn, &alert, &keys, shared, now)
+                })
             };
             let outcome = match outcome {
                 Ok(o) => o,

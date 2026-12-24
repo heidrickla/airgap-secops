@@ -255,6 +255,58 @@ fn noisy_entities_on_more_than_twenty_open_incidents_are_ignored() {
 }
 
 #[test]
+fn a_process_name_or_a_built_in_account_never_joins_two_hosts() {
+    let c = db();
+    let on = |host: &str| {
+        alert(
+            "Root logged in over SSH",
+            Severity::High,
+            &[
+                (EntityKind::Host, host),
+                (EntityKind::Process, "sshd-session"),
+                (EntityKind::User, "root"),
+            ],
+        )
+    };
+    let a = ingest_alert(&c, &on("web1"), T0).unwrap();
+    let b = ingest_alert(&c, &on("db1"), T0).unwrap();
+    assert!(b.opened, "sshd-session and root are on every host");
+    assert_ne!(a.incident.incident.id, b.incident.incident.id);
+    // The same host still joins, and so does a named account on two hosts.
+    assert!(!ingest_alert(&c, &on("web1"), T0).unwrap().opened);
+    let named = |host: &str| {
+        alert(
+            "Login",
+            Severity::Low,
+            &[(EntityKind::Host, host), (EntityKind::User, "alice")],
+        )
+    };
+    let x = ingest_alert(&c, &named("app1"), T0).unwrap();
+    let y = ingest_alert(&c, &named("app2"), T0).unwrap();
+    assert_eq!(x.incident.incident.id, y.incident.incident.id);
+}
+
+#[test]
+fn a_shared_system_stays_on_the_incident_but_never_joins_two() {
+    let c = db();
+    let shared = [Entity::new(EntityKind::Ip, "10.0.10.5")];
+    let from = |ip: &str| {
+        alert(
+            "Regular connections look like a beacon",
+            Severity::Low,
+            &[(EntityKind::Ip, ip), (EntityKind::Ip, "10.0.10.5")],
+        )
+    };
+    let a = ingest_alert_keyed(&c, &from("10.0.10.21"), &[], &shared, T0).unwrap();
+    let b = ingest_alert_keyed(&c, &from("10.0.10.22"), &[], &shared, T0).unwrap();
+    assert!(a.opened && b.opened);
+    assert!(b.incident.incident.entities.contains(&shared[0]));
+    // Without the setting the shared address would have joined them.
+    let d = ingest_alert(&c, &from("10.0.10.23"), T0).unwrap();
+    assert!(!d.opened);
+}
+
+#[test]
 fn exactly_twenty_open_incidents_is_still_groupable() {
     let c = db();
     for i in 0..20 {
@@ -991,10 +1043,11 @@ fn endpoint_and_network_alerts_join_on_a_community_id_or_a_storyline_root() {
         &c,
         &edr,
         &[GroupKey::storyline("root-1"), GroupKey::community_id(cid)],
+        &[],
         T0,
     )
     .unwrap();
-    let b = ingest_alert_keyed(&c, &ndr, &[GroupKey::community_id(cid)], T0).unwrap();
+    let b = ingest_alert_keyed(&c, &ndr, &[GroupKey::community_id(cid)], &[], T0).unwrap();
     assert!(a.opened && !b.opened);
     assert_eq!(a.incident.incident.id, b.incident.incident.id);
     let keys = incident_keys(&c, a.incident.incident.id).unwrap();
@@ -1013,7 +1066,7 @@ fn endpoint_and_network_alerts_join_on_a_community_id_or_a_storyline_root() {
         Severity::Medium,
         &[(EntityKind::User, "www-data")],
     );
-    let o = ingest_alert_keyed(&c, &later, &[GroupKey::storyline("root-1")], T0).unwrap();
+    let o = ingest_alert_keyed(&c, &later, &[GroupKey::storyline("root-1")], &[], T0).unwrap();
     assert_eq!(o.incident.incident.id, a.incident.incident.id);
 
     // Without keys the sensor alert would have opened its own incident.
@@ -1036,6 +1089,7 @@ fn endpoint_and_network_alerts_join_on_a_community_id_or_a_storyline_root() {
             },
             GroupKey::community_id(" "),
         ],
+        &[],
         T0,
     )
     .unwrap();
@@ -1057,6 +1111,6 @@ fn a_key_on_many_open_incidents_no_longer_groups() {
         )
         .unwrap();
     }
-    let o = ingest_alert_keyed(&c, &alert("late", Severity::Low, &[]), &[k], T0).unwrap();
+    let o = ingest_alert_keyed(&c, &alert("late", Severity::Low, &[]), &[k], &[], T0).unwrap();
     assert!(o.opened, "a noisy key does not glue incidents together");
 }

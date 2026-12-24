@@ -14,7 +14,7 @@ pub mod baseline;
 
 use crate::app::App;
 use rusqlite::{Connection, OptionalExtension};
-use secops_core::{Alert, Event};
+use secops_core::{Alert, Entity, Event};
 use secops_filter::baseline::BaselineConfig;
 use secops_filter::insight::Volume;
 use secops_filter::{AlertScreen, IngestFilters, KnownGood, ingest, knowngood, suppress};
@@ -41,8 +41,27 @@ pub struct NoiseConfig {
     pub dry_run_max_events: u64,
     /// Days of hourly hit and volume counters kept.
     pub keep_days: u32,
+    /// Systems most of the network talks to, as `kind:value` (`ip:10.0.10.5`, `host:proxy`):
+    /// sharing one of them never puts two alerts in the same incident.
+    pub shared_entities: Vec<String>,
     /// Suppressions learned from steady alert noise (`[noise.baseline]`).
     pub baseline: BaselineConfig,
+}
+
+impl NoiseConfig {
+    /// `shared_entities` as entities; an entry that is not `kind:value` is an error.
+    pub fn shared(&self) -> Result<Vec<Entity>, String> {
+        self.shared_entities
+            .iter()
+            .map(|v| {
+                Entity::parse(v).ok_or_else(|| {
+                    format!(
+                        "noise.shared_entities: {v:?} is not kind:value, for example ip:10.0.10.5"
+                    )
+                })
+            })
+            .collect()
+    }
 }
 
 impl Default for NoiseConfig {
@@ -54,6 +73,7 @@ impl Default for NoiseConfig {
             suggest_min_false_positives: 3,
             dry_run_max_events: 200_000,
             keep_days: 30,
+            shared_entities: Vec::new(),
             baseline: BaselineConfig::default(),
         }
     }
@@ -61,6 +81,8 @@ impl Default for NoiseConfig {
 
 pub struct Noise {
     pub cfg: NoiseConfig,
+    /// `cfg.shared_entities`, parsed.
+    pub shared: Vec<Entity>,
     pub filters: IngestFilters,
     pub screen: AlertScreen,
     known_good: RwLock<Arc<KnownGood>>,
@@ -87,6 +109,7 @@ impl Noise {
         }
         let noise = Noise {
             cfg: cfg.clone(),
+            shared: cfg.shared().map_err(anyhow::Error::msg)?,
             filters: IngestFilters::new(),
             screen: AlertScreen::new(),
             known_good: RwLock::new(Arc::new(KnownGood::default())),
