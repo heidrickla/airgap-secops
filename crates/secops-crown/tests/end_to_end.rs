@@ -63,6 +63,7 @@ fn config() -> CrownConfig {
         learning_days: 0,
         work_hours: Some("07-23".into()),
         broker_accounts: vec!["broker@example.com".into()],
+        broker_addresses: vec!["172.17.0.1".parse().unwrap()],
         sensitive_vms: vec!["vault".into(), "soc".into(), "forge".into()],
         crown_hosts: vec!["vault".into(), "forge".into()],
         ..CrownConfig::default()

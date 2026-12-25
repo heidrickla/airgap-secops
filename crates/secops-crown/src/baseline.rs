@@ -30,6 +30,7 @@ pub struct Baseline {
     hours: Option<(u8, u8)>,
     offset_secs: i64,
     broker_accounts: Vec<String>,
+    broker_addresses: Vec<IpAddr>,
     sensitive_vms: Vec<String>,
     crown_hosts: Vec<String>,
 }
@@ -75,6 +76,7 @@ impl Baseline {
             hours: cfg.hours()?,
             offset_secs: i64::from(cfg.utc_offset_minutes) * 60,
             broker_accounts: lower(&cfg.broker_accounts),
+            broker_addresses: cfg.broker_addresses.clone(),
             sensitive_vms: lower(&cfg.sensitive_vms),
             crown_hosts: lower(&cfg.crown_hosts),
         })
@@ -133,10 +135,10 @@ impl Baseline {
             }
             "vaultwarden" if action == "login_success" => {
                 let user = ev.user.clone().unwrap_or_default().to_ascii_lowercase();
-                let local = ev
-                    .src_ip
-                    .as_deref()
-                    .is_none_or(|ip| ip.parse::<IpAddr>().is_ok_and(|a| a.is_loopback()));
+                let local = ev.src_ip.as_deref().is_none_or(|ip| {
+                    ip.parse::<IpAddr>()
+                        .is_ok_and(|a| a.is_loopback() || self.broker_addresses.contains(&a))
+                });
                 let broker = local && self.broker_accounts.contains(&user);
                 ev.fields
                     .insert("vault.via_broker".into(), broker.to_string());
@@ -289,6 +291,7 @@ mod tests {
         let b = base(CrownConfig {
             learning_days: 0,
             broker_accounts: vec!["Broker@example.com".into()],
+            broker_addresses: vec!["172.17.0.1".parse().unwrap()],
             sensitive_vms: vec!["Vault".into()],
             crown_hosts: vec!["vault".into()],
             ..CrownConfig::default()
@@ -309,6 +312,12 @@ mod tests {
         b.enrich(&mut e).unwrap();
         assert_eq!(e.get("vault.via_broker").as_deref(), Some("false"));
         assert_eq!(e.get("crown.new_address").as_deref(), Some("true"));
+        let mut e = login("broker@example.com", "172.17.0.1");
+        b.enrich(&mut e).unwrap();
+        assert_eq!(e.get("vault.via_broker").as_deref(), Some("true"));
+        let mut e = login("alice@example.com", "172.17.0.1");
+        b.enrich(&mut e).unwrap();
+        assert_eq!(e.get("vault.via_broker").as_deref(), Some("false"));
         let mut e = login("alice@example.com", "127.0.0.1");
         b.enrich(&mut e).unwrap();
         assert_eq!(e.get("vault.via_broker").as_deref(), Some("false"));
@@ -318,6 +327,6 @@ mod tests {
         v.fields.insert("vcenter.vm".into(), "vault".into());
         b.enrich(&mut v).unwrap();
         assert_eq!(v.get("vcenter.sensitive").as_deref(), Some("true"));
-        assert_eq!(b.prune(i64::MAX / 2, 30).unwrap(), 3);
+        assert_eq!(b.prune(i64::MAX / 2, 30).unwrap(), 5);
     }
 }

@@ -13,7 +13,7 @@ Most of these logs arrive the way everything else does: syslog into Graylog, whi
   - `crown.new_cert`, `crown.new_op`: a broker client certificate, or an operation for that client, not seen before (after `learning_days`).
   - `crown.new_address`: a user of the forge, vCenter, ESXi, Vaultwarden or Cloudflare Access seen from an address they have not used before.
   - `crown.off_hours`, `crown.local_hour`: access outside `work_hours`.
-  - `vault.via_broker`: whether a Vaultwarden login was the broker's own (a `broker_accounts` account from the vault VM itself).
+  - `vault.via_broker`: whether a Vaultwarden login was the broker's own (a `broker_accounts` account from the vault VM itself or one of `broker_addresses`).
   - `vcenter.sensitive`: the VM is in `sensitive_vms`.
   - the tag `crown:host`: the event's host is in `crown_hosts`.
 - Rules: `rules/vault-*`, `forge-*`, `vcenter-*`, `esxi-*`, `ha-*`, `cloudflare-*`, `linux-*` and `crown-*`. Each has tests; the fixture lines in `tests/fixtures/crown/` run through the parsers, the baselines and the shipped rules in `crates/secops-crown/tests/end_to_end.rs`.
@@ -30,6 +30,7 @@ Most of these logs arrive the way everything else does: syslog into Graylog, whi
 | `work_hours` | unset | `HH-HH` in local time, e.g. `07-23`; unset marks nothing off-hours. |
 | `utc_offset_minutes` | 0 | Local time's offset from UTC, for `work_hours`. |
 | `broker_accounts` | `[]` | Vaultwarden accounts the broker signs in as. |
+| `broker_addresses` | `[]` | Addresses besides loopback that the broker's login comes from. |
 | `sensitive_vms` | `[]` | VM names, as vCenter shows them, whose power, snapshot and console events alert. |
 | `crown_hosts` | `[]` | Host names, as events carry them, of the machines that hold crown jewels. |
 | `expected_seconds` | see below | Per source id, the longest normal quiet spell, at least 60. |
@@ -57,7 +58,8 @@ Rules: `vault-broker-refused-burst` (5 refusals from one client in 10 minutes), 
 Source id `vaultwarden`. The store behind the broker; a login to it that is not the broker's is someone reading secrets directly (`vault-read-outside-broker`, critical).
 
 - Run Vaultwarden with `LOG_LEVEL=info` (the default), at which level it logs successful logins, and with the container's journald tag set to `vaultwarden` (`--log-driver journald --log-opt tag=vaultwarden`, or `SyslogIdentifier=vaultwarden` for a systemd unit).
-- Set `broker_accounts` to the account the broker uses. A login by that account from a loopback address (or with no address) is the broker; any other login, or that account from elsewhere, alerts.
+- Set `broker_accounts` to the account the broker uses. A login by that account, by password or API key, from a loopback address (or with no address) is the broker; any other login, or that account from elsewhere, alerts.
+- With Vaultwarden in a container published on loopback, its log shows the container bridge's gateway instead of 127.0.0.1. Name that address in `broker_addresses`, e.g. `["172.17.0.1"]`.
 - Failed logins and wrong admin tokens are also parsed (`vault-store-login-failures`: 3 in 10 minutes on one host).
 - While `broker_accounts` is empty, every store login alerts.
 
@@ -100,7 +102,13 @@ Source id `vcenter`. vCenter's event history (logins, permission changes, VM pow
    ```
 5. Set `sensitive_vms` (the vault VM, the airgap-secops server, the forge, Home Assistant).
 
-The parser also reads vpxd's own `Event [..] [vim.event.Type] ..` syslog lines, if vCenter forwards them.
+The parser also reads vpxd's own `Event [..] [vim.event.Type] ..` syslog lines, so vCenter can push its events instead, with no account and no password file: `PUT /api/appliance/logging/forwarding` with `{"cfg_list":[{"hostname":"10.0.10.20","port":5140,"protocol":"TCP"}]}`, or Syslog in the appliance's management page. vCenter then sends every log it has, and starts with the history on its disk. Receive it with a syslog-ng that passes on the event lines alone:
+
+```
+source s_vcenter { network(transport("tcp") port(5140) flags(syslog-protocol)); };
+filter f_vcenter_event { program("^vpxd") and message("Event \\[[0-9]+\\]"); };
+log { source(s_vcenter); filter(f_vcenter_event); destination(d_graylog); };
+```
 
 Rules: `vcenter-login-failure-burst`, `vcenter-permission-change`, `vcenter-sensitive-vm-power`, `vcenter-sensitive-vm-snapshot` (a snapshot copies the VM's memory and disks, credentials included), `vcenter-sensitive-vm-console`, `vcenter-host-ssh-enabled` (SSH or the ESXi Shell switched on, or lockdown lifted, through vCenter), and `crown-login-new-address`.
 
@@ -134,6 +142,7 @@ Source id `homeassistant`.
            started={{ 'true' if (now() - states.automation.ha_audit.last_changed).total_seconds() > 300 else 'false' }}
    ```
    `started=false` marks the integrations loading while Home Assistant starts, which are not new.
+   Without a shipped log, let the same automation send its line with a `shell_command`, and add a `persistent_notification` trigger for the ids `http-login` and `ip-ban`: the notifications carry the address of a failed login or a ban, without the request URL that the log line holds. A `time_pattern` trigger that sends `ha-audit event=alive` every hour keeps the source from looking silent.
 3. Home Assistant fires no event when a long-lived access token is created. A forwarder that sees it (for example one that compares the `refresh_token` entries of `.storage/auth` between runs) can report `ha-audit event=token_created name=<user> client_name="<token name>"`; without one, `ha-user-or-token-added` sees new users only.
 
 Rules: `ha-user-or-token-added`, `ha-integration-added`, `ha-ip-banned`, and the existing `ha-login-failure-burst`.

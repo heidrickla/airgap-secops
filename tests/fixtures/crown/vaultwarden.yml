@@ -7,6 +7,21 @@ cases:
     time: "2026-12-15T10:00:02Z"
     message: '[2026-12-15 10:00:02.311][vaultwarden::api::identity][INFO] User broker@example.com logged in successfully. IP: 127.0.0.1'
     expect: {kind: vaultwarden, action: login_success, user: broker@example.com, src_ip: 127.0.0.1, vault.via_broker: "true", vaultwarden.module: "vaultwarden::api::identity"}
+  - name: the broker signs in with its API key to a store in a container
+    program: vaultwarden
+    host: vault
+    time: "2026-12-15T10:05:02Z"
+    message: '[2026-12-15 10:05:02.311][vaultwarden::api::identity][INFO] User broker@example.com logged in successfully via API key. IP: 172.17.0.1'
+    expect: {kind: vaultwarden, action: login_success, user: broker@example.com, src_ip: 172.17.0.1, vaultwarden.method: api_key, vault.via_broker: "true"}
+    # Its second address in this file; the store login rule stays quiet.
+    fires: [crown-login-new-address]
+  - name: a person signs in with an API key
+    program: vaultwarden
+    host: vault
+    time: "2026-12-15T10:10:41Z"
+    message: '[2026-12-15 10:10:41.902][vaultwarden::api::identity][INFO] User carol@example.com logged in successfully via API key. IP: 172.17.0.1'
+    expect: {vaultwarden.method: api_key, vault.via_broker: "false"}
+    fires: [vault-read-outside-broker]
   - name: a person signs in to the store directly
     program: vaultwarden
     host: vault

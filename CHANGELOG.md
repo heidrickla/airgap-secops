@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- A sign-in to Vaultwarden with an API key now counts as a sign-in, so one outside the broker alerts. `broker_addresses` under `[crown]` in config.toml names the address the broker comes from when Vaultwarden runs in a container.
 - A computer starting up no longer raises "Audit logging stopped or logs cleared". Turning auditing off on a running system still does.
 - The Overview and Sources pages no longer fail now and then while the event store merges its files.
 - "Regular connections look like a beacon" now measures the real interval of a client that keeps its source port. Such traffic, however irregular, was reported as a steady beacon about every 31 to 36 minutes. A connection open for hours no longer looks like one either.

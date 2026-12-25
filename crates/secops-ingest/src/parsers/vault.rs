@@ -6,7 +6,8 @@
 //! "ha.entity.get", "params": ["entity"], "t": "2026-12-15T10:00:00Z", "tier":
 //! "read"}`. `event` is `run`, `done` (with `exit`), `refused` (with `code`,
 //! the refusal's class) or `late-registration`. Vaultwarden logs logins as
-//! `[vaultwarden::api::identity][INFO] User <email> logged in successfully. IP: <ip>`.
+//! `[vaultwarden::api::identity][INFO] User <email> logged in successfully. IP: <ip>`,
+//! with `successfully via API key.` for a login by API key.
 
 use super::{Parser, re, set_addr};
 use crate::fields::{parse_time, raise, value_text};
@@ -153,7 +154,9 @@ fn describe(ev: &Event) -> String {
 }
 
 static VW_OK: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"User (?P<user>\S+) logged in successfully\.(?: IP: (?P<ip>[0-9a-fA-F:.]+))?")
+    re(
+        r"User (?P<user>\S+) logged in successfully(?P<api> via API key)?\.(?: IP: (?P<ip>[0-9a-fA-F:.]+))?",
+    )
 });
 static VW_BAD: LazyLock<Regex> = LazyLock::new(|| {
     re(
@@ -186,6 +189,12 @@ impl Parser for Vaultwarden {
         if let Some(c) = VW_OK.captures(&msg) {
             ev.action = Some("login_success".to_owned());
             ev.user = Some(c["user"].to_owned());
+            let method = if c.name("api").is_some() {
+                "api_key"
+            } else {
+                "password"
+            };
+            ev.fields.insert("vaultwarden.method".into(), method.into());
             if let Some(ip) = c.name("ip") {
                 set_addr(ev, "src_ip", ip.as_str());
             }

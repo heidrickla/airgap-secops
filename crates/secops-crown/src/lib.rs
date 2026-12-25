@@ -21,6 +21,7 @@ pub use health::{Health, SourceStatus};
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::path::PathBuf;
 
 #[derive(Debug, thiserror::Error)]
@@ -45,6 +46,9 @@ pub struct CrownConfig {
     /// Vaultwarden accounts the broker signs in as; any other store login, or one
     /// from off the vault VM, is a read outside the broker.
     pub broker_accounts: Vec<String>,
+    /// Addresses besides loopback that the broker's own login comes from. A store in a
+    /// container published on loopback sees its bridge's gateway instead.
+    pub broker_addresses: Vec<IpAddr>,
     /// VM names (as vCenter shows them) whose power, snapshot and console
     /// operations are crown-jewel events.
     pub sensitive_vms: Vec<String>,
@@ -66,6 +70,7 @@ impl Default for CrownConfig {
             work_hours: None,
             utc_offset_minutes: 0,
             broker_accounts: Vec::new(),
+            broker_addresses: Vec::new(),
             sensitive_vms: Vec::new(),
             crown_hosts: Vec::new(),
             expected_seconds: BTreeMap::new(),

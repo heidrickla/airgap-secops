@@ -190,6 +190,9 @@ learning_days = 7
 # Vaultwarden accounts the broker signs in as; any other store login, or one
 # from off the vault VM, raises "read outside the broker".
 broker_accounts = []
+# Addresses besides loopback the broker's own login comes from: with the store in a
+# container published on loopback, the container bridge's gateway, e.g. ["172.17.0.1"].
+broker_addresses = []
 # VMs, as vCenter names them, whose power, snapshot and console events alert.
 sensitive_vms = []
 # Hosts, as events name them, whose authorized_keys and systemd units are watched.
