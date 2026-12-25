@@ -8,6 +8,14 @@ use std::collections::VecDeque;
 
 /// Intervals and sizes kept per pair.
 pub const KEEP: usize = 64;
+/// Starts this close together are one connection seen twice, by two sensors or by a sensor
+/// and a flow exporter.
+const SAME_START_MS: i64 = 1000;
+/// Traffic with the same Community ID this soon after the last record ended belongs to the
+/// same connection: an exporter cut a long one into parts, or a last packet came after the
+/// close. The sensor ends an idle flow after the same minute. A client that keeps its source
+/// port has the same Community ID for every connection, so a longer gap is a new one.
+const SAME_CONN_GAP_MS: i64 = 60_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Pair {
@@ -21,6 +29,9 @@ pub struct Pair {
     pub last_seen: i64,
     /// Start of the latest connection, in milliseconds.
     pub last_start_ms: i64,
+    /// End of the latest record of that connection, in milliseconds.
+    #[serde(default)]
+    pub last_end_ms: i64,
     pub last_cid: Option<String>,
     pub intervals_ms: VecDeque<i64>,
     pub sizes: VecDeque<u64>,
@@ -48,6 +59,7 @@ impl Pair {
             first_seen: t_ms / 1000,
             last_seen: t_ms / 1000,
             last_start_ms: i64::MIN,
+            last_end_ms: i64::MIN,
             last_cid: None,
             intervals_ms: VecDeque::new(),
             sizes: VecDeque::new(),
@@ -63,22 +75,17 @@ impl Pair {
         }
     }
 
-    /// Adds a connection that started at `t_ms` with `size` bytes. A record
-    /// for a connection already counted (same Community ID within
-    /// `same_conn_ms`, or a start within `merge_ms`) adds its size only.
-    pub fn add(
-        &mut self,
-        t_ms: i64,
-        size: u64,
-        cid: Option<&str>,
-        same_conn_ms: i64,
-        merge_ms: i64,
-    ) {
+    /// Adds a record of a connection that started at `t_ms`, lasted `duration_ms`
+    /// and moved `size` bytes. A further record of the connection counted last
+    /// adds its size only.
+    pub fn add(&mut self, t_ms: i64, duration_ms: i64, size: u64, cid: Option<&str>) {
+        let end_ms = t_ms.saturating_add(duration_ms.max(0));
         self.last_seen = self.last_seen.max(t_ms / 1000);
         let continues = cid.is_some()
             && cid == self.last_cid.as_deref()
-            && t_ms - self.last_start_ms <= same_conn_ms;
-        if self.count > 0 && (continues || (t_ms - self.last_start_ms).abs() < merge_ms) {
+            && t_ms <= self.last_end_ms.saturating_add(SAME_CONN_GAP_MS);
+        if self.count > 0 && (continues || (t_ms - self.last_start_ms).abs() < SAME_START_MS) {
+            self.last_end_ms = self.last_end_ms.max(end_ms);
             if let Some(s) = self.sizes.back_mut() {
                 *s += size;
             }
@@ -95,6 +102,7 @@ impl Pair {
         push(&mut self.sizes, size);
         self.count += 1;
         self.last_start_ms = t_ms;
+        self.last_end_ms = end_ms;
         self.last_cid = cid.map(str::to_owned);
         self.changed = true;
     }
@@ -248,13 +256,7 @@ mod tests {
     fn pair_from(starts: &[i64], sizes: &[u64]) -> Pair {
         let mut p = Pair::new("10.0.0.5", "203.0.113.9", 443, "tcp", 0);
         for (i, &t) in starts.iter().enumerate() {
-            p.add(
-                t,
-                sizes[i % sizes.len()],
-                Some(&format!("c{i}")),
-                1_900_000,
-                1000,
-            );
+            p.add(t, 0, sizes[i % sizes.len()], Some(&format!("c{i}")));
         }
         p
     }
@@ -295,9 +297,9 @@ mod tests {
     #[test]
     fn interim_records_and_near_simultaneous_starts_do_not_add_intervals() {
         let mut p = Pair::new("a", "b", 1, "tcp", 0);
-        p.add(0, 10, Some("x"), 1_900_000, 1000);
-        p.add(1_800_000, 10, Some("x"), 1_900_000, 1000);
-        p.add(300, 10, Some("y"), 1_900_000, 1000);
+        p.add(0, 1_800_000, 10, Some("x"));
+        p.add(1_800_000, 5_000, 10, Some("x"));
+        p.add(300, 0, 10, Some("y"));
         assert_eq!(p.count, 1);
         assert!(p.intervals_ms.is_empty());
         assert_eq!(p.sizes.back(), Some(&30));

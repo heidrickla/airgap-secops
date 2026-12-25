@@ -89,6 +89,89 @@ fn beacons_score_and_alert_on_tick_but_not_for_known_good() {
     assert!(na.tick(at(T0 + 1400)).unwrap().is_empty());
 }
 
+/// A sensor or flow record of a connection from a fixed source port, so every record of the
+/// pair has the same Community ID.
+fn fixed_port(kind: &str, t: i64, dst: &str, secs: i64) -> Event {
+    let ms = (secs * 1000).to_string();
+    ev(
+        kind,
+        t,
+        "10.0.0.5",
+        dst,
+        &[
+            ("destination.port", "3478"),
+            ("network.transport", "udp"),
+            ("network.bytes_out", "68"),
+            ("network.community_id", "1:fixed"),
+            ("conn.duration_ms", &ms),
+        ],
+    )
+}
+
+#[test]
+fn a_reused_source_port_keeps_the_real_interval() {
+    let na = NetAnalytics::in_memory(cfg(0)).unwrap();
+    // Probes every 5 minutes or so. Folding all records of one Community ID within half an
+    // hour would report a beacon every 31 to 36 minutes that nobody sent.
+    for i in 0..120 {
+        let t = T0 + i * 310 + (i * 7) % 20;
+        na.observe(&fixed_port("ndr.conn", t, "203.0.113.9", 0))
+            .unwrap();
+    }
+    na.tick(at(T0 + 120 * 310)).unwrap();
+    let b = &na.beacons(0.0, 10)[0];
+    assert_eq!(b.count, 120);
+    assert!((b.interval_s - 310.0).abs() < 10.0, "{}", b.explain);
+}
+
+#[test]
+fn irregular_traffic_from_one_source_port_is_no_beacon() {
+    let na = NetAnalytics::in_memory(cfg(0)).unwrap();
+    let mut t = T0;
+    let mut x: i64 = 12345;
+    for _ in 0..600 {
+        x = (x * 1_103_515_245 + 12345) % 2_147_483_648;
+        t += 61 + x % 400;
+        na.observe(&fixed_port("ndr.flow", t, "203.0.113.9", 0))
+            .unwrap();
+    }
+    let alerts = na.tick(at(t + 10)).unwrap();
+    assert!(alerts.is_empty(), "{}", alerts[0].summary);
+}
+
+#[test]
+fn one_long_connection_reported_in_parts_is_one_connection() {
+    let na = NetAnalytics::in_memory(cfg(0)).unwrap();
+    // A NetFlow exporter cuts a two-day connection every 30 minutes; a sensor repeats its start.
+    for i in 0..96 {
+        na.observe(&fixed_port("ndr.flow", T0 + i * 1800, "203.0.113.9", 1799))
+            .unwrap();
+        na.observe(&fixed_port("ndr.conn", T0, "198.51.100.7", (i + 1) * 1800))
+            .unwrap();
+    }
+    assert!(na.tick(at(T0 + 96 * 1800)).unwrap().is_empty());
+    assert!(na.beacons(0.0, 10).iter().all(|b| b.count == 1));
+}
+
+#[test]
+fn broadcasts_are_not_external_destinations() {
+    let na = NetAnalytics::in_memory(cfg(0)).unwrap();
+    let mut alerts = Vec::new();
+    for i in 0..20 {
+        let e = conn(
+            T0 + i * 3600,
+            "10.0.0.5",
+            "255.255.255.255",
+            10001,
+            900_000_000,
+            0,
+        );
+        alerts.extend(na.observe(&e).unwrap());
+    }
+    alerts.extend(na.tick(at(T0 + 20 * 3600)).unwrap());
+    assert_eq!(rules(&alerts), ["ndr.new-device"]);
+}
+
 #[test]
 fn beacons_are_held_while_learning_and_alert_after() {
     let na = NetAnalytics::in_memory(cfg(1)).unwrap();

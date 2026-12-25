@@ -341,6 +341,7 @@ struct Conn {
     bytes_out: u64,
     bytes_in: u64,
     packets_in: u64,
+    duration_ms: i64,
     cid: Option<String>,
     answered: bool,
     src_mac: Option<String>,
@@ -371,6 +372,7 @@ fn conn_of(ev: &Event) -> Option<Conn> {
         bytes_out: num(ev, "network.bytes_out"),
         bytes_in,
         packets_in,
+        duration_ms: i64::try_from(num(ev, "conn.duration_ms")).unwrap_or(i64::MAX),
         cid: field(ev, "network.community_id").map(str::to_owned),
         answered: matches!(
             state,
@@ -728,6 +730,12 @@ impl Inner {
 
     fn home(&self, ip: &IpAddr) -> bool {
         self.home.iter().any(|n| n.contains(ip))
+    }
+
+    /// Whether the address is outside the local networks. Multicast and the broadcast
+    /// address never leave them.
+    fn external(&self, ip: &IpAddr) -> bool {
+        !self.home(ip) && !ip.is_multicast() && !matches!(ip, IpAddr::V4(v4) if v4.is_broadcast())
     }
 
     fn known_good(&self, ip: &IpAddr, port: Option<u16>) -> bool {
@@ -1271,11 +1279,7 @@ impl Inner {
         learning: bool,
         alerts: &mut Vec<Alert>,
     ) -> Result<(), AnalyticsError> {
-        if !self.home(&c.src)
-            || self.home(&c.dst)
-            || self.known_good(&c.dst, c.dport)
-            || c.dst.is_multicast()
-        {
+        if !self.home(&c.src) || !self.external(&c.dst) || self.known_good(&c.dst, c.dport) {
             return Ok(());
         }
         // Web destinations change all day; beacon scoring watches those.
@@ -1323,11 +1327,7 @@ impl Inner {
     }
 
     fn beacon(&mut self, ev: &Event, c: &Conn) {
-        if !self.home(&c.src)
-            || self.home(&c.dst)
-            || self.known_good(&c.dst, c.dport)
-            || c.dst.is_multicast()
-        {
+        if !self.home(&c.src) || !self.external(&c.dst) || self.known_good(&c.dst, c.dport) {
             return;
         }
         let port = c.dport.unwrap_or(0);
@@ -1351,17 +1351,16 @@ impl Inner {
         });
         p.add(
             t_ms,
+            c.duration_ms,
             c.bytes_out + c.bytes_in,
             c.cid.as_deref(),
-            1_860_000,
-            1000,
         );
         p.last_event = Some(ev.id);
         self.dirty_beacons.insert(key);
     }
 
     fn outbound(&mut self, ev: &Event, c: &Conn, alerts: &mut Vec<Alert>) {
-        if !self.home(&c.src) || self.home(&c.dst) || c.bytes_out == 0 {
+        if !self.home(&c.src) || !self.external(&c.dst) || c.bytes_out == 0 {
             return;
         }
         let t = ev.time.unix_timestamp();

@@ -16,30 +16,6 @@ use uuid::Uuid;
 /// An entity on more open incidents than this is too common to group on.
 const NOISY_ENTITY_OPEN_INCIDENTS: i64 = 20;
 const GROUPING_WINDOW: Duration = Duration::hours(24);
-/// Accounts every system has. The same name on two machines is two accounts, so sharing
-/// it says nothing about whether two alerts belong together.
-const BUILT_IN_ACCOUNTS: [&str; 8] = [
-    "root",
-    "administrator",
-    "admin",
-    "system",
-    "nt authority\\system",
-    "local service",
-    "network service",
-    "nobody",
-];
-
-/// Whether sharing this entity can put two alerts in one incident. A process is only a
-/// name here (the same machine's process is joined by its storyline key), and `shared`
-/// lists the systems most of the network talks to.
-fn joins_incidents(e: &Entity, shared: &[Entity]) -> bool {
-    match e.kind {
-        EntityKind::Process => false,
-        EntityKind::User if BUILT_IN_ACCOUNTS.contains(&e.value.as_str()) => false,
-        _ => !shared.contains(e),
-    }
-}
-
 pub fn init(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS case_meta (
@@ -425,7 +401,11 @@ fn find_group(
 ) -> Result<Option<(i64, i64, String)>> {
     let cutoff = ts(now - GROUPING_WINDOW);
     let mut best: Option<(i64, i64, String)> = None;
-    for e in entities.iter().filter(|e| joins_incidents(e, shared)) {
+    // `shared` lists the systems most of the network talks to.
+    for e in entities
+        .iter()
+        .filter(|e| e.is_one_thing() && !shared.contains(e))
+    {
         let kind = e.kind.as_str();
         let open_count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM case_incident_entities ie

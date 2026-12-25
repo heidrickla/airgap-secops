@@ -149,7 +149,8 @@ impl Rba {
         .collect()
     }
 
-    /// Adds the alert's risk to each of its entities. Returns a "Risk threshold exceeded"
+    /// Adds the alert's risk to each of its entities that is one thing (a process name on
+    /// every host is not; the host carries that risk). Returns a "Risk threshold exceeded"
     /// alert for each entity that crossed the threshold and has not alerted today.
     /// Alerts with no risk, and the threshold alerts themselves, add nothing.
     pub fn record(&self, alert: &Alert) -> Result<Vec<Alert>, RbaError> {
@@ -160,7 +161,8 @@ impl Rba {
         let t = alert.time.unix_timestamp();
         let techniques = serde_json::to_string(&alert.techniques).unwrap_or_else(|_| "[]".into());
         let event_ids = serde_json::to_string(&alert.event_ids).unwrap_or_else(|_| "[]".into());
-        for e in &alert.entities {
+        let entities: Vec<&Entity> = alert.entities.iter().filter(|e| e.is_one_thing()).collect();
+        for e in &entities {
             conn.execute(
                 "INSERT INTO risk_findings (entity, time, rule_id, title, risk, alert_id, summary, techniques, event_ids)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -180,7 +182,7 @@ impl Rba {
         let since = t - self.cfg.retention_days * 86_400;
         let day = alert.time.date().to_string();
         let mut raised = Vec::new();
-        for e in &alert.entities {
+        for e in entities {
             let key = e.to_string();
             let rows = Self::load(&conn, &key, since)?;
             let score: f64 = rows.iter().map(|r| self.decayed(r.risk, t - r.time)).sum();
@@ -389,6 +391,25 @@ mod tests {
         assert_eq!(rba.record(&alert("e", 90, next, "bob")).unwrap().len(), 1);
         // Another entity is independent.
         assert!(rba.record(&alert("a", 40, t0(), "amy")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_process_name_on_many_hosts_adds_up_no_risk() {
+        let rba = Rba::in_memory(RbaConfig::default()).unwrap();
+        let mut raised = Vec::new();
+        for i in 0..10 {
+            let mut a = alert("a", 15, t0(), "root");
+            a.entities = vec![
+                Entity::new(EntityKind::Process, "systemd"),
+                Entity::new(EntityKind::User, "root"),
+                Entity::new(EntityKind::Host, &format!("web{i}")),
+            ];
+            raised.extend(rba.record(&a).unwrap());
+        }
+        assert!(raised.is_empty(), "{}", raised[0].summary);
+        let top = rba.top_entities(20, t0()).unwrap();
+        assert_eq!(top.len(), 10);
+        assert!(top.iter().all(|r| r.entity.kind == EntityKind::Host));
     }
 
     #[test]

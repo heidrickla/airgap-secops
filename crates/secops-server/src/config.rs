@@ -159,7 +159,8 @@ pub struct Ndr {
     /// Run the NetFlow v5/v9 and IPFIX collector on `netflow_udp`.
     pub netflow: bool,
     pub netflow_udp: SocketAddr,
-    /// Sampling to scale flow counts by (1 in N); 0 uses what the exporter announces.
+    /// Sampling to scale flow counts by (1 in N); 0 uses what the exporter announces. An
+    /// exporter that samples whole connections (UniFi gateways) needs 1.
     pub netflow_sample_rate: u32,
     /// Local networks (CIDR); the private ranges when empty.
     pub home_nets: Vec<String>,

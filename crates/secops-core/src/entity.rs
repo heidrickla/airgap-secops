@@ -57,7 +57,30 @@ pub struct Entity {
     pub value: String,
 }
 
+/// Accounts every system has. The same name on two machines is two accounts.
+const BUILT_IN_ACCOUNTS: [&str; 8] = [
+    "root",
+    "administrator",
+    "admin",
+    "system",
+    "nt authority\\system",
+    "local service",
+    "network service",
+    "nobody",
+];
+
 impl Entity {
+    /// Whether two alerts with this entity are about the same thing. A process is only a
+    /// name here, and so is an account every system has: they say nothing about which
+    /// machine, so they neither join alerts nor add up risk.
+    pub fn is_one_thing(&self) -> bool {
+        match self.kind {
+            EntityKind::Process => false,
+            EntityKind::User => !BUILT_IN_ACCOUNTS.contains(&self.value.as_str()),
+            _ => true,
+        }
+    }
+
     pub fn new(kind: EntityKind, value: &str) -> Self {
         let value = value.trim();
         let value = match kind {
@@ -94,5 +117,14 @@ mod tests {
             Some("10.0.0.1:22".into())
         );
         assert_eq!(Entity::parse("nope"), None);
+    }
+
+    #[test]
+    fn a_process_name_and_a_built_in_account_are_not_one_thing() {
+        let one = |k, v| Entity::new(k, v).is_one_thing();
+        assert!(!one(EntityKind::Process, "systemd"));
+        assert!(!one(EntityKind::User, "Root"));
+        assert!(one(EntityKind::User, "bob"));
+        assert!(one(EntityKind::Host, "web1"));
     }
 }

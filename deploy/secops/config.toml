@@ -69,6 +69,8 @@ storyline_days = 7
 netflow = false
 netflow_udp = "0.0.0.0:2055"
 # Scale flow counts by this sampling (1 in N); 0 takes what the exporter announces.
+# Set 1 for an exporter that samples whole connections, such as a UniFi gateway: each of its
+# records already holds the connection's full counts.
 netflow_sample_rate = 0
 # Local networks; the private ranges when empty.
 home_nets = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"]
