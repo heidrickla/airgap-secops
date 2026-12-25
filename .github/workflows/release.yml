@@ -9,20 +9,28 @@ permissions:
   contents: read
 
 jobs:
-  debian:
+  # One job for each system: built one after another they were three quarters of the release's time.
+  programs:
     if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    strategy:
+      matrix:
+        include:
+          - system: linux-x86_64
+            target: x86_64-unknown-linux-gnu
+          - system: linux-aarch64
+            target: aarch64-unknown-linux-gnu
+          - system: windows-x86_64
+            target: x86_64-pc-windows-gnu
     steps:
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: The tag is this version
         run: test "v$(awk -F'"' '/^version = "/ {print $2; exit}' Cargo.toml)" = "$GITHUB_REF_NAME"
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.100.1
-          targets: aarch64-unknown-linux-gnu, x86_64-pc-windows-gnu
+          targets: ${{ matrix.target }}
       - name: Install the cross compiler
         run: |
           sudo apt-get install -y --no-install-recommends nasm
@@ -32,7 +40,29 @@ jobs:
           chmod +x "$HOME/bin/zig"
           echo "$HOME/bin" >> "$GITHUB_PATH"
           cargo install --locked cargo-zigbuild@0.25.1
-      - run: packaging/build.sh dist/programs
+      - run: packaging/build.sh dist/programs ${{ matrix.system }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs-${{ matrix.system }}
+          path: dist/programs/*
+          if-no-files-found: error
+
+  debian:
+    needs: programs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: programs-*
+          path: dist/programs
+          merge-multiple: true
+      # Artifacts do not keep the executable bit, and debian.sh runs the server for its version.
+      - run: chmod +x dist/programs/*
       - run: packaging/debian.sh dist/programs dist
       - run: packaging/guide.sh dist
       - run: packaging/notices.sh dist
@@ -77,8 +107,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: debian
           path: dist
-          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arch
+          path: dist
       - name: Every file the README links to is here
         run: |
           grep -oE "releases/download/[^)]+" README.md | sort -u > links

@@ -63,7 +63,7 @@ These four commands are the gates in `gates.toml`:
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-node --test tests/ui/
+node --test 'tests/ui/*.test.mjs'
 ```
 
 `gates.toml` also lowers their priority and limits clippy and test to two build jobs with `nice -n 19` and `-j 2`. The CI workflow in `.github/workflows/ci.yml` runs the same four over the whole workspace.
@@ -72,7 +72,7 @@ node --test tests/ui/
 
 `tests/ui/` holds Node tests that need no packages. Most run in Node without a browser. A few drive a real browser: they find `google-chrome`, `chromium` or `chromium-browser` on the path (`which`), start it headless and control it over the DevTools protocol. Without one of those they skip with the message "no chrome installed" and the rest still run.
 
-Node 24 reads `node --test tests/ui/` as a single module, so `tests/ui/index.js` imports every `*.test.mjs` beside it. Running the files by glob (`node --test tests/ui/*.test.mjs`) works too.
+Node runs each file the glob names in a process of its own, several at once. The page sweep in `browser.test.mjs` uses four Chromes.
 
 ## The mock server
 

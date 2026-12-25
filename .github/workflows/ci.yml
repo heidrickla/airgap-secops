@@ -10,25 +10,29 @@ permissions:
   contents: read
 
 env:
-  # The workspace's debug test binaries outgrow the runner's free disk.
+  # No debug information: smaller test binaries to link and to cache.
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
+  # A cache is only found again under the path it was saved from, and the forge checks out to a new one every run.
+  CARGO_TARGET_DIR: /tmp/airgap-secops-target
 
 jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.100.1
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # CARGO_TARGET_DIR, relative to the checkout: the extra steps up stop at the root.
+          workspaces: . -> ../../../../../../../../tmp/airgap-secops-target
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: nextest@0.9.146
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -38,7 +42,10 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # Many tests wait on the server they started, so more run at once than there are processors.
       - name: Rust tests
-        run: cargo test --locked --workspace
+        run: |
+          cargo nextest run --locked --workspace -j 8
+          cargo test --locked --workspace --doc
       - name: UI tests
-        run: node --test tests/ui/
+        run: node --test 'tests/ui/*.test.mjs'

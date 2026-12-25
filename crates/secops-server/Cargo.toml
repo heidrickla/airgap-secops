@@ -4,6 +4,8 @@ description = "The airgap-secops server: wires the crates together and serves th
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# tests/all.rs holds every test file.
+autotests = false
 
 [lib]
 path = "src/lib.rs"
@@ -11,6 +13,14 @@ path = "src/lib.rs"
 [[bin]]
 name = "airgap-secops"
 path = "src/main.rs"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+# `geoip()` reads the databases of the server started last in its process, so this one runs alone.
+[[test]]
+name = "geo"
 
 [dependencies]
 secops-tls.workspace = true

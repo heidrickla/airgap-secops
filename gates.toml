@@ -12,4 +12,4 @@ command = ["nice", "-n", "19", "cargo", "test", "--locked", "-j", "2"]
 
 [[gate]]
 name = "ui"
-command = ["node", "--test", "tests/ui/"]
+command = ["node", "--test", "tests/ui/*.test.mjs"]

@@ -74,3 +74,20 @@ rpassword = "7.5"
 zeroize = "1"
 toml_edit = "0.25"
 webpki-roots = "1"
+
+# The tests hash passwords, seal records, query SQLite and match rules; these unoptimised crates
+# were half the suite's time. The workspace's own code keeps its debug assertions.
+[profile.dev.package.argon2]
+opt-level = 2
+[profile.dev.package.blake2]
+opt-level = 2
+[profile.dev.package.sha2]
+opt-level = 2
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2
+[profile.dev.package.regex-automata]
+opt-level = 2
+[profile.dev.package.aho-corasick]
+opt-level = 2
+[profile.dev.package.memchr]
+opt-level = 2

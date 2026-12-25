@@ -32,16 +32,22 @@ test('review shows the exact request before a decision and both pages serve the 
   }
 });
 
+// A page load is mostly waiting for the network to go quiet, so four Chromes share the list.
+const CHROMES = 4;
+
 test('every page renders without console errors and fits a 390 px screen', { skip: chrome ? false : 'no chrome installed', timeout: 240000 }, async () => {
   const mock = createMock();
   const base = await mock.listen(0);
-  const b = await launch(chrome, mock);
-  try {
+  const browsers = [];
+  const pages = PAGES.values();
+  const sweep = async (b) => {
     await signIn(b, base);
-    for (const [name, hash] of PAGES) {
+    for (const [name, hash] of pages) {
       for (const width of [1400, 390]) {
         b.errors.length = 0;
-        await visit(b, `${base}/index.html${hash}`, { width, height: 900 });
+        // visit returns after half a second without a request, and no page timer is shorter than 5 s, so a drawn frame is all that is left.
+        await visit(b, `${base}/index.html${hash}`, { width, height: 900, settleMs: 0 });
+        await evalJs(b, 'new Promise((r) => requestAnimationFrame(() => setTimeout(r, 100)))');
         const errs = b.errors.filter((e) => !(name === 'search-error' && /status of 400/.test(e)));
         assert.deepEqual(errs, [], `${name} at ${width}px`);
         if (name === 'admin') {
@@ -55,6 +61,11 @@ test('every page renders without console errors and fits a 390 px screen', { ski
         assert.ok((await evalJs(b, 'document.documentElement.scrollWidth - innerWidth')) <= 0, `${name} scrolls sideways at ${width}px`);
       }
     }
+  };
+  try {
+    while (browsers.length < CHROMES) browsers.push(await launch(chrome));
+    await Promise.all(browsers.map(sweep));
+    const [b] = browsers;
     // The search error underline is drawn for the offending command.
     await visit(b, `${base}/index.html${PAGES.find((p) => p[0] === 'search-error')[1]}`);
     assert.equal(await evalJs(b, 'document.querySelector("#hl .tk-err").textContent'), 'frobnicate');
@@ -63,7 +74,7 @@ test('every page renders without console errors and fits a 390 px screen', { ski
     await visit(b, `${base}/index.html#/overview`);
     assert.match(await evalJs(b, 'location.pathname'), /login\.html$/);
   } finally {
-    await b.close();
+    await Promise.all(browsers.map((b) => b.close()));
     await mock.close();
   }
 });
