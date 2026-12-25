@@ -14,6 +14,7 @@
 - "Regular connections look like a beacon" now measures the real interval of a client that keeps its source port. Such traffic, however irregular, was reported as a steady beacon about every 31 to 36 minutes. A connection open for hours no longer looks like one either.
 - Broadcasts and multicast no longer count as external destinations.
 - A process name or a built-in account such as root no longer gathers risk from every host into one "Risk threshold exceeded" alert. The hosts still do.
+- One rule that keeps firing on one system no longer adds up to a "Risk threshold exceeded" alert by itself: each repeat counts half as much. Different findings on one system still add up in full.
 
 ## 0.3.0 (2026-12-22)
 

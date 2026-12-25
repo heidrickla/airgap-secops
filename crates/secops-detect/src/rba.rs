@@ -1,8 +1,10 @@
 //! Risk-based alerting: alerts add risk to their entities, scores decay, and crossing the
-//! threshold raises one alert per entity per day listing what contributed.
+//! threshold raises one alert per entity per day listing what contributed. A rule that repeats on one
+//! entity counts half as much each time, so different findings add up and one noisy rule does not.
 
 use rusqlite::{Connection, params};
 use secops_core::{Alert, Entity, Severity, Technique};
+use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -49,7 +51,7 @@ pub struct Finding {
     pub rule_id: String,
     pub title: String,
     pub risk: u32,
-    /// What it still counts for now, after decay.
+    /// What it still counts for now, after decay and any repeats of its rule.
     pub score: f64,
     pub summary: String,
     pub alert_id: Uuid,
@@ -129,6 +131,32 @@ impl Rba {
         f64::from(risk) * 0.5_f64.powf(age / (self.cfg.half_life_hours * 3600.0))
     }
 
+    /// What each `(rule, risk, age in seconds)` of one entity counts for now, in the order given: its decayed risk,
+    /// halved once for each larger one of the same rule. One rule alone never reaches twice its own risk.
+    fn weigh(&self, findings: &[(&str, u32, i64)]) -> Vec<f64> {
+        let mut scores: Vec<f64> = findings
+            .iter()
+            .map(|(_, risk, age)| self.decayed(*risk, *age))
+            .collect();
+        let mut order: Vec<usize> = (0..findings.len()).collect();
+        order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
+        let mut seen: HashMap<&str, i32> = HashMap::new();
+        for i in order {
+            let repeats = seen.entry(findings[i].0).or_default();
+            scores[i] *= 0.5_f64.powi(*repeats);
+            *repeats += 1;
+        }
+        scores
+    }
+
+    fn weigh_rows(&self, rows: &[Row], now: i64) -> Vec<f64> {
+        let findings: Vec<(&str, u32, i64)> = rows
+            .iter()
+            .map(|r| (r.rule_id.as_str(), r.risk, now - r.time))
+            .collect();
+        self.weigh(&findings)
+    }
+
     fn load(conn: &Connection, entity: &str, since: i64) -> rusqlite::Result<Vec<Row>> {
         let mut stmt = conn.prepare_cached(
             "SELECT time, rule_id, title, risk, alert_id, summary, techniques, event_ids
@@ -185,7 +213,8 @@ impl Rba {
         for e in entities {
             let key = e.to_string();
             let rows = Self::load(&conn, &key, since)?;
-            let score: f64 = rows.iter().map(|r| self.decayed(r.risk, t - r.time)).sum();
+            let scores = self.weigh_rows(&rows, t);
+            let score: f64 = scores.iter().sum();
             if score < self.cfg.threshold {
                 continue;
             }
@@ -194,7 +223,7 @@ impl Rba {
                 params![key, day],
             )?;
             if fresh == 1 {
-                raised.push(self.threshold_alert(e, score, &rows, t, alert.time));
+                raised.push(self.threshold_alert(e, &scores, &rows, alert.time));
             }
         }
         Ok(raised)
@@ -203,20 +232,17 @@ impl Rba {
     fn threshold_alert(
         &self,
         entity: &Entity,
-        score: f64,
+        scores: &[f64],
         rows: &[Row],
-        now: i64,
         time: OffsetDateTime,
     ) -> Alert {
-        let mut ranked: Vec<(f64, &Row)> = rows
-            .iter()
-            .map(|r| (self.decayed(r.risk, now - r.time), r))
-            .collect();
+        let score: f64 = scores.iter().sum();
+        let mut ranked: Vec<(f64, &Row)> = scores.iter().copied().zip(rows).collect();
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
         let listed: Vec<String> = ranked
             .iter()
             .take(10)
-            .map(|(_, r)| format!("{} (+{})", r.title, r.risk))
+            .map(|(score, r)| format!("{} (+{score:.0})", r.title))
             .collect();
         let mut techniques: Vec<Technique> = rows
             .iter()
@@ -264,31 +290,30 @@ impl Rba {
         let conn = self.conn();
         let t = now.unix_timestamp();
         let since = t - self.cfg.retention_days * 86_400;
-        let mut stmt =
-            conn.prepare_cached("SELECT entity, risk, time FROM risk_findings WHERE time >= ?1")?;
-        let mut sums: std::collections::HashMap<String, (f64, usize)> =
-            std::collections::HashMap::new();
+        let mut stmt = conn.prepare_cached(
+            "SELECT entity, rule_id, risk, time FROM risk_findings WHERE time >= ?1",
+        )?;
+        let mut found: HashMap<String, Vec<(String, u32, i64)>> = HashMap::new();
         let rows = stmt.query_map(params![since], |r| {
             Ok((
                 r.get::<_, String>(0)?,
-                r.get::<_, u32>(1)?,
-                r.get::<_, i64>(2)?,
+                (r.get(1)?, r.get(2)?, t - r.get::<_, i64>(3)?),
             ))
         })?;
         for row in rows {
-            let (entity, risk, time) = row?;
-            let s = sums.entry(entity).or_default();
-            s.0 += self.decayed(risk, t - time);
-            s.1 += 1;
+            let (entity, finding) = row?;
+            found.entry(entity).or_default().push(finding);
         }
-        let mut out: Vec<EntityRisk> = sums
+        let mut out: Vec<EntityRisk> = found
             .into_iter()
-            .filter(|(_, (score, _))| *score >= 1.0)
-            .filter_map(|(k, (score, findings))| {
-                Some(EntityRisk {
+            .filter_map(|(k, found)| {
+                let findings: Vec<(&str, u32, i64)> =
+                    found.iter().map(|f| (f.0.as_str(), f.1, f.2)).collect();
+                let score: f64 = self.weigh(&findings).iter().sum();
+                (score >= 1.0).then_some(EntityRisk {
                     entity: Entity::parse(&k)?,
                     score,
-                    findings,
+                    findings: findings.len(),
                 })
             })
             .collect();
@@ -310,12 +335,14 @@ impl Rba {
             &entity.to_string(),
             t - self.cfg.retention_days * 86_400,
         )?;
+        let scores = self.weigh_rows(&rows, t);
         let findings: Vec<Finding> = rows
             .into_iter()
-            .map(|r| Finding {
+            .zip(scores)
+            .map(|(r, score)| Finding {
                 time: OffsetDateTime::from_unix_timestamp(r.time)
                     .unwrap_or(OffsetDateTime::UNIX_EPOCH),
-                score: self.decayed(r.risk, t - r.time),
+                score,
                 rule_id: r.rule_id,
                 title: r.title,
                 risk: r.risk,
@@ -410,6 +437,31 @@ mod tests {
         let top = rba.top_entities(20, t0()).unwrap();
         assert_eq!(top.len(), 10);
         assert!(top.iter().all(|r| r.entity.kind == EntityKind::Host));
+    }
+
+    #[test]
+    fn one_repeating_rule_does_not_add_up_to_an_attack() {
+        let rba = Rba::in_memory(RbaConfig::default()).unwrap();
+        for i in 0..40 {
+            let at = t0() + time::Duration::minutes(i);
+            let raised = rba.record(&alert("volume", 45, at, "sensor")).unwrap();
+            assert!(raised.is_empty(), "{}", raised[0].summary);
+        }
+        let now = t0() + time::Duration::minutes(40);
+        let sensor = rba
+            .entity(&Entity::new(EntityKind::User, "sensor"), now)
+            .unwrap();
+        assert!(
+            sensor.score > 80.0 && sensor.score < 90.0,
+            "{}",
+            sensor.score
+        );
+        let top = rba.top_entities(1, now).unwrap();
+        assert!((top[0].score - sensor.score).abs() < 0.01);
+        // A different finding on the same entity still takes it over.
+        let raised = rba.record(&alert("login", 30, now, "sensor")).unwrap();
+        assert_eq!(raised.len(), 1);
+        assert!(raised[0].summary.contains("login title (+30)"));
     }
 
     #[test]
