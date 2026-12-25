@@ -842,7 +842,7 @@ fn a_beacon_is_suppressed_by_the_name_dns_confirmed() {
             e.kind = kind.into();
             e.time = t0 + time::Duration::minutes(min);
             e.received = e.time;
-            e.src_ip = Some("10.10.52.10".into());
+            e.src_ip = Some("10.0.10.10".into());
             e.dst_ip = Some(to.into());
             for (k, v) in fields {
                 e.fields.insert((*k).into(), (*v).into());
@@ -852,7 +852,7 @@ fn a_beacon_is_suppressed_by_the_name_dns_confirmed() {
         if resolved {
             event(
                 "ndr.dns",
-                "10.10.52.1",
+                "10.0.10.1",
                 0,
                 &[
                     ("dns.question.name", "api.cloud.example"),
@@ -875,7 +875,7 @@ fn a_beacon_is_suppressed_by_the_name_dns_confirmed() {
     let screen = |field: &str, op: &str, value: &str| {
         let s: Suppression = serde_json::from_value(json!({
             "id": "cloud", "name": "Cloud", "rule": "ndr.beacon", "tag": "",
-            "conditions": [{"field": "ip", "op": "eq", "value": "10.10.52.10"}, {"field": field, "op": op, "value": value}],
+            "conditions": [{"field": "ip", "op": "eq", "value": "10.0.10.10"}, {"field": field, "op": op, "value": value}],
             "reason": "known", "author": "test", "created": "2026-12-25T00:00:00Z", "expires": null, "enabled": true
         }))
         .unwrap();
@@ -910,7 +910,7 @@ fn a_beacon_is_suppressed_by_the_name_dns_confirmed() {
     let by_address = screen(
         "summary",
         "regex",
-        r"^10\.10\.52\.10 to (203\.0\.113\.9|203\.0\.113\.66):443/tcp:",
+        r"^10\.0\.10\.10 to (203\.0\.113\.9|203\.0\.113\.66):443/tcp:",
     );
     assert!(hit(&by_address, &first));
     assert!(hit(&by_address, &claimed));

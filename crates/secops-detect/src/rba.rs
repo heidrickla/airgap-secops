@@ -659,7 +659,7 @@ mod tests {
             status: Some(status),
             ..Default::default()
         };
-        let who = secops_case::Caller::new("lewis", true);
+        let who = secops_case::Caller::new("analyst", true);
         secops_case::update_incident(&rba.conn(), incident, &who, &patch, now).unwrap();
     }
 
