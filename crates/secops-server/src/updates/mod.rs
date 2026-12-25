@@ -162,6 +162,7 @@ pub(crate) fn alert(
             .unwrap_or_default(),
         event_ids: vec![],
         summary: summary.into(),
+        server_name: None,
         incident_id: None,
     }]);
 }

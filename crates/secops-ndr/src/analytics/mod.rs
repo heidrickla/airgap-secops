@@ -11,9 +11,10 @@
 pub mod assets;
 pub mod beacon;
 pub mod dns;
+mod names;
 
 use assets::Asset;
-use beacon::Pair;
+use beacon::{Pair, Server};
 use ipnet::IpNet;
 use rusqlite::{Connection, OptionalExtension, params};
 use secops_core::{Alert, Entity, EntityKind, Event, Severity, Technique};
@@ -48,6 +49,8 @@ const MAX_ASSETS: usize = 20_000;
 const MAX_BEACONS: usize = 50_000;
 const MAX_WINDOWS: usize = 20_000;
 const MAX_SEEN_CACHE: usize = 500_000;
+/// Records of one DNS answer that are read.
+const MAX_ANSWER_RECORDS: usize = 32;
 /// A MAC answering for more IPs than this is a router, not a device.
 const ROUTER_IPS: usize = 8;
 
@@ -263,6 +266,7 @@ struct Inner {
     dirty_assets: HashSet<String>,
     beacons: HashMap<String, Pair>,
     dirty_beacons: HashSet<String>,
+    answers: names::Answers,
     seen_cache: HashSet<u64>,
     dns: HashMap<(String, String), DnsWin>,
     nx: HashMap<String, NxWin>,
@@ -315,6 +319,11 @@ fn rfc3339(t: i64) -> String {
         .ok()
         .and_then(|t| t.format(&Rfc3339).ok())
         .unwrap_or_default()
+}
+
+/// The event's time in milliseconds.
+fn millis(ev: &Event) -> i64 {
+    i64::try_from(ev.time.unix_timestamp_nanos() / 1_000_000).unwrap_or(0)
 }
 
 fn is_conn_kind(kind: &str) -> bool {
@@ -414,6 +423,10 @@ pub struct BeaconView {
     pub dst: String,
     pub port: u16,
     pub proto: String,
+    /// The TLS server name, when a DNS answer to the source confirmed it.
+    pub server_name: Option<String>,
+    /// Server names the client sent that are not confirmed.
+    pub claimed_names: Vec<String>,
     pub count: u64,
     pub first_seen: String,
     pub last_seen: String,
@@ -512,6 +525,7 @@ impl NetAnalytics {
                 dirty_assets: HashSet::new(),
                 beacons,
                 dirty_beacons: HashSet::new(),
+                answers: names::Answers::default(),
                 seen_cache: HashSet::new(),
                 dns: HashMap::new(),
                 nx: HashMap::new(),
@@ -664,11 +678,20 @@ impl NetAnalytics {
         });
         list.into_iter()
             .take(limit)
-            .map(|b| BeaconView {
+            .map(|b| {
+                let (server_name, claimed_names) = match b.server() {
+                    Server::Confirmed(n) => (Some(n), Vec::new()),
+                    Server::Claimed(names) => (None, names),
+                };
+                (b, server_name, claimed_names)
+            })
+            .map(|(b, server_name, claimed_names)| BeaconView {
                 src: b.src.clone(),
                 dst: b.dst.clone(),
                 port: b.port,
                 proto: b.proto.clone(),
+                server_name,
+                claimed_names,
                 count: b.count,
                 first_seen: rfc3339(b.first_seen),
                 last_seen: rfc3339(b.last_seen),
@@ -795,6 +818,7 @@ impl Inner {
             entities,
             event_ids,
             summary,
+            server_name: None,
             incident_id: None,
         }
     }
@@ -813,6 +837,7 @@ impl Inner {
             self.beacon(ev, &c);
             self.outbound(ev, &c, &mut alerts);
         } else if is_dns_kind(kind) {
+            self.answers(ev);
             self.dns(ev, &mut alerts);
         } else if matches!(kind, "ndr.dhcp" | "zeek.dhcp") {
             self.dhcp(ev, learning, &mut alerts);
@@ -824,6 +849,7 @@ impl Inner {
                 }
             }
         } else if is_tls_kind(kind) {
+            self.server_name(ev);
             self.tls(ev, learning, &mut alerts)?;
         } else if kind == "ndr.http" || kind == "zeek.http" || kind == "suricata.http" {
             if let (Some(src), Some(ua)) = (
@@ -1330,8 +1356,80 @@ impl Inner {
         if !self.home(&c.src) || !self.external(&c.dst) || self.known_good(&c.dst, c.dport) {
             return;
         }
-        let port = c.dport.unwrap_or(0);
-        let key = format!("{}|{}|{port}|{}", c.src, c.dst, c.proto);
+        let t_ms = millis(ev);
+        let p = self.pair(c.src, c.dst, c.dport.unwrap_or(0), &c.proto, t_ms);
+        p.add(
+            t_ms,
+            c.duration_ms,
+            c.bytes_out + c.bytes_in,
+            c.cid.as_deref(),
+        );
+        p.last_event = Some(ev.id);
+    }
+
+    /// Notes the server name of a TLS connection on its pair.
+    fn server_name(&mut self, ev: &Event) {
+        let (Some(src), Some(dst)) = (
+            ev.src_ip.as_deref().and_then(|s| s.parse::<IpAddr>().ok()),
+            ev.dst_ip.as_deref().and_then(|s| s.parse::<IpAddr>().ok()),
+        ) else {
+            return;
+        };
+        let port = field(ev, "destination.port").and_then(|p| p.parse().ok());
+        if !self.home(&src) || !self.external(&dst) || self.known_good(&dst, port) {
+            return;
+        }
+        let sni = field(ev, "tls.client.server_name");
+        if sni.is_none() && field(ev, "tls.client.ja4").is_none() {
+            // The client's hello was not seen, which says nothing about the name.
+            return;
+        }
+        let name = sni.and_then(names::host_name);
+        let proto = field(ev, "network.transport")
+            .unwrap_or("tcp")
+            .to_ascii_lowercase();
+        let t_ms = millis(ev);
+        self.pair(src, dst, port.unwrap_or(0), &proto, t_ms)
+            .add_name(name, t_ms);
+    }
+
+    /// Remembers the external addresses a DNS answer gave a local client, for the name it
+    /// asked and for the names of the CNAME chain in between.
+    fn answers(&mut self, ev: &Event) {
+        let address_lookup = field(ev, "dns.question.type")
+            .is_some_and(|q| q.eq_ignore_ascii_case("A") || q.eq_ignore_ascii_case("AAAA"));
+        let (true, Some(client), Some(asked), Some(list)) = (
+            address_lookup,
+            ev.src_ip.as_deref().and_then(|s| s.parse::<IpAddr>().ok()),
+            field(ev, "dns.question.name").and_then(names::host_name),
+            field(ev, "dns.answers"),
+        ) else {
+            return;
+        };
+        if !self.home(&client) {
+            return;
+        }
+        let mut addrs = Vec::new();
+        let mut chain = vec![asked];
+        for a in list.split(',').map(str::trim).take(MAX_ANSWER_RECORDS) {
+            match a.parse::<IpAddr>() {
+                Ok(ip) if self.external(&ip) => addrs.push(ip.to_string()),
+                Ok(_) => {}
+                Err(_) => chain.extend(names::host_name(a)),
+            }
+        }
+        let client = client.to_string();
+        let t = ev.time.unix_timestamp();
+        for addr in &addrs {
+            for name in &chain {
+                self.answers.add(&client, addr, name, t);
+            }
+        }
+    }
+
+    /// The pair of a source and destination, made when new, and marked to be saved.
+    fn pair(&mut self, src: IpAddr, dst: IpAddr, port: u16, proto: &str, t_ms: i64) -> &mut Pair {
+        let key = format!("{src}|{dst}|{port}|{proto}");
         if !self.beacons.contains_key(&key) && self.beacons.len() >= MAX_BEACONS {
             // Forget the tenth least recently seen.
             let mut by_age: Vec<(i64, String)> = self
@@ -1345,18 +1443,10 @@ impl Inner {
                 self.dirty_beacons.remove(&k);
             }
         }
-        let t_ms = i64::try_from(ev.time.unix_timestamp_nanos() / 1_000_000).unwrap_or(0);
-        let p = self.beacons.entry(key.clone()).or_insert_with(|| {
-            Pair::new(&c.src.to_string(), &c.dst.to_string(), port, &c.proto, t_ms)
-        });
-        p.add(
-            t_ms,
-            c.duration_ms,
-            c.bytes_out + c.bytes_in,
-            c.cid.as_deref(),
-        );
-        p.last_event = Some(ev.id);
-        self.dirty_beacons.insert(key);
+        self.dirty_beacons.insert(key.clone());
+        self.beacons
+            .entry(key)
+            .or_insert_with(|| Pair::new(&src.to_string(), &dst.to_string(), port, proto, t_ms))
     }
 
     fn outbound(&mut self, ev: &Event, c: &Conn, alerts: &mut Vec<Alert>) {
@@ -1585,6 +1675,9 @@ impl Inner {
                 continue;
             };
             p.changed = false;
+            if p.confirm(&self.answers) {
+                self.dirty_beacons.insert(k.clone());
+            }
             let Some(s) = beacon::score(
                 &p.intervals_ms,
                 &p.sizes,
@@ -1614,12 +1707,15 @@ impl Inner {
             let time = OffsetDateTime::from_unix_timestamp(p.last_seen)
                 .unwrap_or(OffsetDateTime::UNIX_EPOCH);
             let ids = p.last_event.into_iter().collect();
-            alerts.push(self.alert(
+            let server = p.server();
+            let mut alert = self.alert(
                 RULE_BEACON,
                 "Regular connections look like a beacon",
                 format!(
-                    "{src} to {dst}:{port}/{proto}: {} (score {:.0})",
-                    s.explain, s.score
+                    "{src} to {dst}:{port}/{proto}: {} (score {:.0}){}",
+                    s.explain,
+                    s.score,
+                    server.describe()
                 ),
                 30,
                 vec![
@@ -1632,8 +1728,13 @@ impl Inner {
                 ],
                 time,
                 ids,
-            ));
+            );
+            if let Server::Confirmed(n) = server {
+                alert.server_name = Some(n);
+            }
+            alerts.push(alert);
         }
+        self.answers.expire(now);
         // Quiet hours count as zero in the outbound baselines.
         let hour = now.div_euclid(3600);
         let stale: Vec<(String, i64, u64)> = self

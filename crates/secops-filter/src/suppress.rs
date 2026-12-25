@@ -4,8 +4,8 @@
 //! tactic on the alert) and narrowed by conditions on the alert's entities
 //! (`host`, `ip`, `user`, `process`, `domain`, `hash`: any entity of that kind;
 //! `entities`: the whole set as one sorted `kind:value,...` text), its own
-//! fields (`rule_id`, `title`, `severity`, `summary`, `risk`), or any field of
-//! its triggering events. A matching alert is marked `suppressed`:
+//! fields (`rule_id`, `title`, `severity`, `summary`, `risk`, and `server_name`, which
+//! holds only a name DNS confirmed), or any field of its triggering events. A matching alert is marked `suppressed`:
 //! it is stored and searchable (`kind=alert suppressed=true`), but it adds no
 //! risk, stays out of the alert queue and is not grouped into incidents.
 //!
@@ -194,7 +194,14 @@ fn alert_field(f: &str) -> bool {
     ENTITY_FIELDS.contains(&f)
         || matches!(
             f,
-            "entities" | "rule_id" | "title" | "severity" | "summary" | "risk" | "message"
+            "entities"
+                | "rule_id"
+                | "title"
+                | "severity"
+                | "summary"
+                | "risk"
+                | "message"
+                | "server_name"
         )
 }
 
@@ -226,6 +233,8 @@ fn alert_values(a: &Alert, field: &str, events: &[Event]) -> Vec<String> {
         "severity" => vec![a.severity.as_str().to_owned()],
         "summary" | "message" => vec![a.summary.clone()],
         "risk" => vec![a.risk.to_string()],
+        // Never read from the events: a client can put any name there.
+        "server_name" => a.server_name.iter().cloned().collect(),
         _ => {
             let mut out: Vec<String> = events
                 .iter()

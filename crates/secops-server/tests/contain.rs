@@ -163,6 +163,7 @@ impl Server {
             entities,
             event_ids: vec![],
             summary: "test".into(),
+            server_name: None,
             incident_id: None,
         };
         let id = a.id;

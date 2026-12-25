@@ -393,6 +393,7 @@ fn diff_run(app: &App, run_id: &str, now: OffsetDateTime) -> ApiResult<()> {
                         String::new()
                     }
                 ),
+                server_name: None,
                 incident_id: None,
             });
         }

@@ -5,7 +5,7 @@ import {
   connLabel, connProtocol, connBytes, communityId, assetName, flowHref, assetHref, pcapHref, canUpload, KIND_FIELDS,
 } from '../../ui/network-lib.js';
 import { parseHash } from '../../ui/util.js';
-import { tabsHTML, scoreBar, badgeList, textList, fieldsHTML, newBadge } from '../../ui/pages/network.js';
+import { tabsHTML, scoreBar, beaconServer, badgeList, textList, fieldsHTML, newBadge } from '../../ui/pages/network.js';
 
 const CID = '1:Q9ZBc/+4rXw2sL0mYhVn7aEo1Tg=';
 
@@ -208,4 +208,10 @@ test('the incident card lists joined flows with links and storyline roots, and n
   assert.ok(h.includes('href="#/endpoints/tree/e-nginx"'));
   assert.ok(h.includes('&lt;b&gt;nginx') && !h.includes('<b>nginx'));
   assert.match(h, /More flows join/);
+});
+
+test('beaconServer tells a confirmed name from a claimed one and escapes both', () => {
+  assert.equal(beaconServer({ server_name: 'api.example', claimed_names: [] }), 'api.example');
+  assert.match(beaconServer({ server_name: null, claimed_names: ['a.example', '<b>'] }), /class="faint">a\.example, &lt;b&gt; \(unconfirmed\)</);
+  assert.match(beaconServer({}), />-</);
 });

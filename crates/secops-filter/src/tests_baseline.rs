@@ -97,6 +97,7 @@ fn ssh_alert(src: &str, dst: &str, t: OffsetDateTime) -> (Alert, Vec<Event>) {
         entities: e.entities(),
         event_ids: vec![e.id],
         summary: format!("SSH on a non-standard port: ssh {}", t.unix_timestamp()),
+        server_name: None,
         incident_id: None,
     };
     (a, vec![e])
@@ -140,6 +141,7 @@ fn queue(
         entities: ents.iter().map(|(k, v)| Entity::new(*k, v)).collect(),
         event_ids: vec![],
         summary: rule.into(),
+        server_name: None,
         incident_id: None,
     };
     secops_case::ingest_alert(c, &a, t)

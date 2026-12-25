@@ -28,6 +28,7 @@ fn alert(title: &str, sev: Severity, ents: &[(EntityKind, &str)]) -> Alert {
         entities: ents.iter().map(|(k, v)| Entity::new(*k, v)).collect(),
         event_ids: vec![],
         summary: "s".into(),
+        server_name: None,
         incident_id: None,
     }
 }

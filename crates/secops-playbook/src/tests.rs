@@ -194,6 +194,7 @@ fn alert(rule: &str) -> Alert {
         ],
         event_ids: vec![],
         summary: "s".into(),
+        server_name: None,
         incident_id: None,
     }
 }

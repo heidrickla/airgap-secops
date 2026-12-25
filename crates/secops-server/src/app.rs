@@ -844,6 +844,9 @@ pub(crate) fn alert_event(a: &Alert) -> Event {
     e.fields.insert("alert_id".into(), a.id.to_string());
     e.fields.insert("title".into(), a.title.clone());
     e.fields.insert("risk".into(), a.risk.to_string());
+    if let Some(n) = &a.server_name {
+        e.fields.insert("server_name".into(), n.clone());
+    }
     if let Some(i) = a.incident_id {
         e.fields.insert("incident_id".into(), i.to_string());
     }
@@ -1175,6 +1178,7 @@ mod tests {
             entities: vec![Entity::new(EntityKind::Ip, "203.0.113.9")],
             event_ids: vec![],
             summary: "ten failures".into(),
+            server_name: None,
             incident_id: Some(Uuid::now_v7()),
         };
         let e = alert_event(&a);

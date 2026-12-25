@@ -394,6 +394,7 @@ async fn a_critical_alert_becomes_one_incident_mail_and_a_playbook_can_email() {
         ],
         event_ids: vec![],
         summary: "240 files rewritten with high entropy by /tmp/x".into(),
+        server_name: None,
         incident_id: None,
     };
     let app = s.app.clone();

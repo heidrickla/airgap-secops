@@ -177,6 +177,7 @@ mod tests {
             entities: vec![Entity::new(EntityKind::Host, "web1")],
             event_ids: vec![],
             summary: String::new(),
+            server_name: None,
             incident_id: None,
         })
     }

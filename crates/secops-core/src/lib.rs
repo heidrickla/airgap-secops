@@ -209,6 +209,10 @@ pub struct Alert {
     pub event_ids: Vec<uuid::Uuid>,
     /// Short reason in plain words: what matched and why it matters.
     pub summary: String,
+    /// The server the connections went to, only when a DNS answer to the same source
+    /// confirmed the name; one a client merely claims stays out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_name: Option<String>,
     /// The incident it was grouped into, once cases has seen it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub incident_id: Option<uuid::Uuid>,

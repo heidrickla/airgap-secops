@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- A beacon alert names the server it goes to when a DNS answer to the same computer confirms the TLS server name, and a suppression can match that name with `server_name`. A cloud service that keeps changing its addresses needs one suppression instead of a list. A name a client merely claims is shown as unconfirmed and never matches.
+
 ### Changed
 
 - Unrelated alerts no longer pile up in one incident. A shared process name or a built-in account such as root no longer joins two alerts, and `shared_entities` under `[noise]` in config.toml names the systems everything talks to, which no longer do either.

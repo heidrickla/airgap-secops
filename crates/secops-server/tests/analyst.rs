@@ -167,6 +167,7 @@ impl Server {
             ],
             event_ids: vec![ev.id],
             summary: "Failed SSH logins for root.".into(),
+            server_name: None,
             incident_id: None,
         };
         self.app.raise(vec![alert.clone()]);

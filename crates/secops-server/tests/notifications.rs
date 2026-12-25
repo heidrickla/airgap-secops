@@ -81,6 +81,7 @@ async fn raise_alert(
         entities,
         event_ids: vec![],
         summary: "Synthetic notification regression".into(),
+        server_name: None,
         incident_id: None,
     };
     let writer = app.clone();

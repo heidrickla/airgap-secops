@@ -1128,6 +1128,7 @@ impl Revocation {
                     None => String::new(),
                 }
             ),
+            server_name: None,
             incident_id: None,
         }
     }

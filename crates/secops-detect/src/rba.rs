@@ -277,6 +277,7 @@ impl Rba {
                 rows.len(),
                 listed.join(", ")
             ),
+            server_name: None,
             incident_id: None,
         }
     }
@@ -394,6 +395,7 @@ mod tests {
             entities: vec![Entity::new(EntityKind::User, user)],
             event_ids: vec![Uuid::now_v7()],
             summary: "s".into(),
+            server_name: None,
             incident_id: None,
         }
     }

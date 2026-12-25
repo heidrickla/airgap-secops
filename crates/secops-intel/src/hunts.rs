@@ -611,6 +611,7 @@ pub fn hunt_alert(
                 host
             }
         ),
+        server_name: None,
         incident_id: None,
     }
 }

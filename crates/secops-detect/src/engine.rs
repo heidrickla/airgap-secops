@@ -412,6 +412,7 @@ impl Engine {
             entities: ev.entities(),
             event_ids,
             summary,
+            server_name: None,
             incident_id: None,
         }
     }
@@ -506,6 +507,7 @@ impl Engine {
             entities,
             event_ids,
             summary: format!("{}: {}", entry.rule.title, cols.join(", ")),
+            server_name: None,
             incident_id: None,
         }
     }

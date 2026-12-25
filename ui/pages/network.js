@@ -15,6 +15,13 @@ const VIEWS = [['summary', 'Summary', '#/network'], ['assets', 'Assets', '#/netw
 
 export const tabsHTML = (active) => `<nav class="tabs" aria-label="Network views">${VIEWS.map(([id, label, href]) => `<a href="${href}"${id === active ? ' class="on" aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>`;
 
+/** The server a beacon goes to: the name DNS confirmed, or the names the client merely sent. */
+export function beaconServer(b) {
+  if (b.server_name) return esc(b.server_name);
+  const names = b.claimed_names || [];
+  return names.length ? `<span class="faint">${esc(names.join(', '))} (unconfirmed)</span>` : '<span class="faint">-</span>';
+}
+
 // A score number over a bar filled in the severity color for its range.
 export const scoreBar = (score) => `<span class="score">${esc(fmtNum(score))}</span><div class="bar thin" style="min-width:90px"><b class="${scoreClass(score)}" style="width:${clampPct(score)}%"></b></div>`;
 
@@ -158,9 +165,9 @@ async function beacons(ctx, root) {
     try {
       const list = await api.get('/api/network/beacons' + qs({ min_score: f.min, limit: 200 }));
       rows.innerHTML = tableHTML({
-        head: ['Score', 'Source', 'Destination', 'Connections', 'Interval', 'Interval CV', 'Size CV', 'Last seen', 'Alert', 'Why'], empty: 'No beacons at or above this score.',
+        head: ['Score', 'Source', 'Destination', 'Server', 'Connections', 'Interval', 'Interval CV', 'Size CV', 'Last seen', 'Alert', 'Why'], empty: 'No beacons at or above this score.',
         rows: list.map((b) => [
-          { h: scoreBar(b.score), c: 'm' }, ipLink(b.src), { h: `${ipLink(b.dst)}:${esc(b.port)}/${esc(b.proto)}`, c: 'm wrap-any' },
+          { h: scoreBar(b.score), c: 'm' }, ipLink(b.src), { h: `${ipLink(b.dst)}:${esc(b.port)}/${esc(b.proto)}`, c: 'm wrap-any' }, { h: beaconServer(b), c: 'wrap-any' },
           { h: esc(fmtNum(b.count)), c: 'n' }, { h: esc(fmtInterval(b.interval_s)), c: 'm' },
           { h: esc(Number(b.interval_cv).toFixed(2)), c: 'n' }, { h: esc(Number(b.size_cv).toFixed(2)), c: 'n' },
           { h: when(b.last_seen), c: 'm' }, b.alerted ? '<span class="badge bad">alerted</span>' : '<span class="faint">no</span>', { h: esc(b.explain), c: 'wrap-any' },

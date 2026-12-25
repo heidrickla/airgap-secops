@@ -887,11 +887,11 @@ function networkSample(now) {
     conn(4, 12 * MIN, '10.0.10.20', '10.0.10.30', 49002, 445, 'tcp', 'smb', 'SF', 3.2e6, 9.8e7, '1:Tn5LcVe8RyUbZk2Qm9sXw+0pD3a='),
     conn(5, 20 * MIN, '203.0.113.7', '10.0.20.9', 60211, 443, 'tcp', '', 'S0', 60, 0, '1:Yh7cFJ1nQe4xTsa/Bq+9mZk3Wl0='),
   ];
-  const beacon = (src, dst, port, proto, count, interval, icv, scv, size, score, alerted, explain) => ({ src, dst, port, proto, count, first_seen: t(now - DAY), last_seen: t(now - 4 * MIN), interval_s: interval, interval_cv: icv, size_mean: size, size_cv: scv, score, alerted, explain });
+  const beacon = (src, dst, port, proto, count, interval, icv, scv, size, score, alerted, explain, server_name = null, claimed_names = []) => ({ src, dst, port, proto, server_name, claimed_names, count, first_seen: t(now - DAY), last_seen: t(now - 4 * MIN), interval_s: interval, interval_cv: icv, size_mean: size, size_cv: scv, score, alerted, explain });
   const beacons = [
-    beacon('10.0.10.40', '198.51.100.23', 443, 'tcp', 238, 60, 0.03, 0.05, 612, 94, true, '238 connections about every 60 s with 3% timing variation and near identical sizes look like a timer, not a person.'),
+    beacon('10.0.10.40', '198.51.100.23', 443, 'tcp', 238, 60, 0.03, 0.05, 612, 94, true, '238 connections about every 60 s with 3% timing variation and near identical sizes look like a timer, not a person.', null, ['cdn.example']),
     beacon('10.0.10.30', '192.0.2.44', 123, 'udp', 96, 900, 0.08, 0.02, 76, 61, false, 'NTP polling every 15 min is regular but expected for a time client.'),
-    beacon('10.0.20.9', '198.51.100.99', 443, 'tcp', 41, 3600, 0.21, 0.4, 2310, 38, false, 'Hourly connections with some size variation; probably update checks.'),
+    beacon('10.0.20.9', '198.51.100.99', 443, 'tcp', 41, 3600, 0.21, 0.4, 2310, 38, false, 'Hourly connections with some size variation; probably update checks.', 'updates.example'),
   ];
   const alert = (n, ago, rule, title, severity, ents, summary) => ({ id: id(7000 + n), time: t(now - ago), rule_id: rule, title, severity, risk: 30, techniques: [], entities: ents.map(([kind, value]) => ({ kind, value })), event_ids: [], summary, incident_id: null, status: 'open' });
   const alerts = [

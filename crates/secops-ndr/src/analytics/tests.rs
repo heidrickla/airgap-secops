@@ -706,3 +706,226 @@ proptest! {
         na.tick(at(T0 + dt + 3600)).unwrap();
     }
 }
+
+const HA: &str = "10.0.0.5";
+const CLOUD: &str = "203.0.113.9";
+
+fn dns_answer(t: i64, client: &str, name: &str, qtype: &str, answers: &str) -> Event {
+    ev(
+        "ndr.dns",
+        t,
+        client,
+        "10.0.0.1",
+        &[
+            ("dns.question.name", name),
+            ("dns.question.type", qtype),
+            ("dns.response_code", "NOERROR"),
+            ("dns.answers", answers),
+        ],
+    )
+}
+
+/// The TLS record of a connection; an empty `sni` is a client hello without a name.
+fn tls_hello(t: i64, dst: &str, sni: &str) -> Event {
+    ev(
+        "ndr.tls",
+        t,
+        HA,
+        dst,
+        &[
+            ("destination.port", "443"),
+            ("network.transport", "tcp"),
+            ("tls.client.ja4", "t13d1516h2_8daaf6152771_e5627efa2ab1"),
+            ("tls.client.server_name", sni),
+        ],
+    )
+}
+
+/// `n` connections a minute apart from `t`, each asking for one of `names` in turn.
+fn https(na: &NetAnalytics, t: i64, n: usize, dst: &str, names: &[&str]) {
+    for i in 0..n {
+        let t = t + i as i64 * 60;
+        if !names.is_empty() {
+            na.observe(&tls_hello(t, dst, names[i % names.len()]))
+                .unwrap();
+        }
+        na.observe(&conn(t, HA, dst, 443, 400, 900)).unwrap();
+    }
+}
+
+fn beacon_alert(na: &NetAnalytics, now: i64) -> Alert {
+    let alerts = na.tick(at(now)).unwrap();
+    assert_eq!(rules(&alerts), ["ndr.beacon"]);
+    alerts.into_iter().next().unwrap()
+}
+
+#[test]
+fn a_beacon_carries_the_server_name_dns_confirmed() {
+    let na = NetAnalytics::in_memory(cfg(0)).unwrap();
+    // The answer names the address through a CNAME; case and a final dot do not matter.
+    na.observe(&dns_answer(
+        T0 - 5,
+        HA,
+        "API.cloud.example.",
+        "A",
+        "lb.cdn.example,203.0.113.8,203.0.113.9",
+    ))
+    .unwrap();
+    https(&na, T0, 20, CLOUD, &["api.cloud.example"]);
+    let a = beacon_alert(&na, T0 + 1300);
+    assert_eq!(a.server_name.as_deref(), Some("api.cloud.example"));
+    assert!(
+        a.summary.starts_with("10.0.0.5 to 203.0.113.9:443/tcp: "),
+        "{}",
+        a.summary
+    );
+    assert!(
+        a.summary
+            .ends_with(", server api.cloud.example confirmed by DNS"),
+        "{}",
+        a.summary
+    );
+    assert_eq!(a.entities.len(), 2, "the entities stay the two addresses");
+    let b = &na.beacons(80.0, 10)[0];
+    assert_eq!(b.server_name.as_deref(), Some("api.cloud.example"));
+    assert!(b.claimed_names.is_empty());
+}
+
+#[test]
+fn a_name_of_the_cname_chain_is_confirmed_too() {
+    let na = NetAnalytics::in_memory(cfg(0)).unwrap();
+    na.observe(&dns_answer(
+        T0 - 5,
+        HA,
+        "api.cloud.example",
+        "A",
+        "lb.cdn.example,203.0.113.9",
+    ))
+    .unwrap();
+    https(&na, T0, 20, CLOUD, &["lb.cdn.example"]);
+    let a = beacon_alert(&na, T0 + 1300);
+    assert_eq!(a.server_name.as_deref(), Some("lb.cdn.example"));
+}
+
+/// Feeds one lookup and a beacon that sends `api.cloud.example`, and returns its alert.
+fn beacon_after(lookup: Option<Event>) -> (Alert, BeaconView) {
+    let na = NetAnalytics::in_memory(cfg(0)).unwrap();
+    if let Some(e) = lookup {
+        na.observe(&e).unwrap();
+    }
+    https(&na, T0, 20, CLOUD, &["api.cloud.example"]);
+    let a = beacon_alert(&na, T0 + 1300);
+    (a, na.beacons(80.0, 10).remove(0))
+}
+
+#[test]
+fn a_name_dns_did_not_confirm_is_only_claimed() {
+    let name = "api.cloud.example";
+    let t = T0 - 5;
+    for (why, lookup) in [
+        ("no lookup", None),
+        (
+            "another client's answer",
+            Some(dns_answer(t, "10.0.0.6", name, "A", CLOUD)),
+        ),
+        (
+            "another address",
+            Some(dns_answer(t, HA, name, "A", "203.0.113.8")),
+        ),
+        (
+            "another name",
+            Some(dns_answer(t, HA, "other.example", "A", CLOUD)),
+        ),
+        (
+            "text, not an address",
+            Some(dns_answer(t, HA, name, "TXT", CLOUD)),
+        ),
+    ] {
+        let (a, b) = beacon_after(lookup);
+        assert_eq!(a.server_name, None, "{why}");
+        assert!(
+            a.summary
+                .ends_with(", unconfirmed server name api.cloud.example"),
+            "{why}: {}",
+            a.summary
+        );
+        assert_eq!(b.server_name, None, "{why}");
+        assert_eq!(b.claimed_names, [name], "{why}");
+    }
+}
+
+#[test]
+fn more_than_one_name_on_a_pair_confirms_none() {
+    let both = |names: &[&str]| {
+        let na = NetAnalytics::in_memory(cfg(0)).unwrap();
+        for n in ["api.cloud.example", "www.cloud.example"] {
+            na.observe(&dns_answer(T0 - 5, HA, n, "A", CLOUD)).unwrap();
+        }
+        https(&na, T0, 20, CLOUD, names);
+        beacon_alert(&na, T0 + 1300)
+    };
+    let a = both(&["api.cloud.example", "www.cloud.example"]);
+    assert_eq!(a.server_name, None);
+    assert!(
+        a.summary
+            .ends_with(", unconfirmed server name api.cloud.example and www.cloud.example"),
+        "{}",
+        a.summary
+    );
+    // A client hello without a name, or with something that is no name, counts as another one.
+    for other in ["", "x.example confirmed by DNS"] {
+        let a = both(&["api.cloud.example", other]);
+        assert_eq!(a.server_name, None, "{other:?}");
+        assert!(
+            a.summary
+                .ends_with(", unconfirmed server name api.cloud.example"),
+            "{}",
+            a.summary
+        );
+    }
+    // No TLS record at all: nothing to say.
+    let a = both(&[]);
+    assert_eq!(a.server_name, None);
+    assert!(a.summary.ends_with(')'), "{}", a.summary);
+}
+
+#[test]
+fn a_name_counts_only_for_the_connections_scored() {
+    let na = NetAnalytics::in_memory(cfg(0)).unwrap();
+    for n in ["old.example", "new.example"] {
+        na.observe(&dns_answer(T0, HA, n, "A", CLOUD)).unwrap();
+    }
+    https(&na, T0, 5, CLOUD, &["old.example"]);
+    https(&na, T0 + 300, 30, CLOUD, &["new.example"]);
+    na.tick(at(T0 + 300 + 30 * 60)).unwrap();
+    assert_eq!(
+        na.beacons(0.0, 1)[0].claimed_names,
+        ["new.example", "old.example"]
+    );
+    // The cloud gave the address to another service: its connections push the old ones out.
+    https(&na, T0 + 300 + 30 * 60, 60, CLOUD, &["new.example"]);
+    assert_eq!(
+        na.beacons(0.0, 1)[0].server_name.as_deref(),
+        Some("new.example")
+    );
+}
+
+#[test]
+fn a_confirmed_name_outlives_a_restart_and_a_late_answer_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let open =
+        || NetAnalytics::new(Connection::open(dir.path().join("ndr.db")).unwrap(), cfg(0)).unwrap();
+    let na = open();
+    https(&na, T0, 5, CLOUD, &["api.cloud.example"]);
+    // Another sensor's record of the lookup arrives after the connections it led to.
+    na.observe(&dns_answer(T0, HA, "api.cloud.example", "A", CLOUD))
+        .unwrap();
+    na.tick(at(T0 + 300)).unwrap();
+    drop(na);
+    let na = open();
+    https(&na, T0 + 300, 15, CLOUD, &["api.cloud.example"]);
+    assert_eq!(
+        beacon_alert(&na, T0 + 1300).server_name.as_deref(),
+        Some("api.cloud.example")
+    );
+}

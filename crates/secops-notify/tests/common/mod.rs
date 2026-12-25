@@ -245,6 +245,7 @@ pub fn alert(rule: &str, sev: Severity, host: &str, ip: &str, at: OffsetDateTime
         ],
         event_ids: vec![],
         summary: format!("{rule} fired on {host}"),
+        server_name: None,
         incident_id: None,
     }
 }

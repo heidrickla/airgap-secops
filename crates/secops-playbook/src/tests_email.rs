@@ -94,6 +94,7 @@ fn alert() -> Alert {
         entities: vec![Entity::new(EntityKind::Host, "web1")],
         event_ids: vec![],
         summary: "23 failures for root".into(),
+        server_name: None,
         incident_id: None,
     }
 }

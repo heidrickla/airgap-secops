@@ -3,6 +3,7 @@
 //! typical one) are split back into beats, and outliers beyond 1.5 IQR are
 //! set aside, so jitter and the odd skipped check-in do not hide a beacon.
 
+use super::names::Answers;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -16,6 +17,38 @@ const SAME_START_MS: i64 = 1000;
 /// close. The sensor ends an idle flow after the same minute. A client that keeps its source
 /// port has the same Community ID for every connection, so a longer gap is a new one.
 const SAME_CONN_GAP_MS: i64 = 60_000;
+
+/// A TLS server name the connections of a pair asked for.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ServerName {
+    pub name: Option<String>,
+    /// Start of the latest connection that asked for it, in milliseconds.
+    pub last_ms: i64,
+    /// A DNS answer to the source held the destination for this name.
+    pub confirmed: bool,
+}
+
+/// What is known of the server a pair's connections go to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Server {
+    /// Every named connection asked for this name, and DNS gave the source this address for it.
+    Confirmed(String),
+    /// The names the client sent, none of them to be relied on; empty when there are none.
+    Claimed(Vec<String>),
+}
+
+impl Server {
+    /// The end of a beacon alert's summary.
+    pub fn describe(&self) -> String {
+        match self {
+            Server::Confirmed(n) => format!(", server {n} confirmed by DNS"),
+            Server::Claimed(names) if names.is_empty() => String::new(),
+            Server::Claimed(names) => {
+                format!(", unconfirmed server name {}", names.join(" and "))
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Pair {
@@ -44,6 +77,9 @@ pub struct Pair {
     pub alerted_at: Option<i64>,
     /// The latest event, for the alert's evidence.
     pub last_event: Option<uuid::Uuid>,
+    /// The two TLS server names asked for last.
+    #[serde(default)]
+    pub names: Vec<ServerName>,
     #[serde(skip)]
     pub changed: bool,
 }
@@ -71,7 +107,62 @@ impl Pair {
             explain: String::new(),
             alerted_at: None,
             last_event: None,
+            names: Vec::new(),
             changed: true,
+        }
+    }
+
+    /// Records the server name a connection that started at `t_ms` asked for, `None` when
+    /// its client sent no usable one.
+    pub fn add_name(&mut self, name: Option<String>, t_ms: i64) {
+        if let Some(n) = self.names.iter_mut().find(|n| n.name == name) {
+            n.last_ms = n.last_ms.max(t_ms);
+            return;
+        }
+        if self.names.len() >= 2 {
+            // Two are enough to tell that there is more than one.
+            self.names.sort_by_key(|n| n.last_ms);
+            self.names.remove(0);
+        }
+        self.names.push(ServerName {
+            name,
+            last_ms: t_ms,
+            confirmed: false,
+        });
+    }
+
+    /// Confirms the names a DNS answer to the source gave the destination for. True when
+    /// that changed one.
+    pub fn confirm(&mut self, answers: &Answers) -> bool {
+        let mut changed = false;
+        for n in self.names.iter_mut().filter(|n| !n.confirmed) {
+            if let Some(name) = &n.name {
+                n.confirmed = answers.holds(&self.src, &self.dst, name);
+                changed |= n.confirmed;
+            }
+        }
+        changed
+    }
+
+    /// The server the scored connections name. A name last asked for before the oldest of
+    /// them no longer counts, so an address that moved to another service gets its new name.
+    pub fn server(&self) -> Server {
+        let oldest = self
+            .last_start_ms
+            .saturating_sub(self.intervals_ms.iter().sum::<i64>())
+            .saturating_sub(SAME_START_MS);
+        let mut names: Vec<&ServerName> =
+            self.names.iter().filter(|n| n.last_ms >= oldest).collect();
+        names.sort_by(|a, b| a.name.cmp(&b.name));
+        match names.as_slice() {
+            [
+                ServerName {
+                    name: Some(n),
+                    confirmed: true,
+                    ..
+                },
+            ] => Server::Confirmed(n.clone()),
+            all => Server::Claimed(all.iter().filter_map(|n| n.name.clone()).collect()),
         }
     }
 

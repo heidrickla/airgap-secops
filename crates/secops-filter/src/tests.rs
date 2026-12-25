@@ -719,6 +719,7 @@ fn alert(rule: &str, ents: &[(EntityKind, &str)], t: OffsetDateTime) -> Alert {
         entities: ents.iter().map(|(k, v)| Entity::new(*k, v)).collect(),
         event_ids: vec![],
         summary: "s".into(),
+        server_name: None,
         incident_id: None,
     }
 }

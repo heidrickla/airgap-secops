@@ -634,6 +634,7 @@ async fn learned_baseline_end_to_end() {
             entities: e.entities(),
             event_ids: vec![e.id],
             summary: "SSH on a non-standard port: ssh".into(),
+            server_name: None,
             incident_id: None,
         };
         let scope = Scope::of(&a, &[e]);
@@ -771,4 +772,100 @@ async fn learned_baseline_end_to_end() {
     let mut s = s;
     let bg = s.bg.take().unwrap();
     bg.shutdown(&s.app).await;
+}
+
+/// A suppression by server name holds at every address of the service, but not for a client
+/// that merely sends the name; suppressions on the start of the summary keep working.
+#[test]
+fn a_beacon_is_suppressed_by_the_name_dns_confirmed() {
+    use secops_core::{Alert, Event};
+    use secops_filter::{AlertScreen, KnownGood, Suppression};
+    use secops_ndr::analytics::{AnalyticsConfig, NetAnalytics, Thresholds};
+    let t0 = time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
+    let beacon = |dst: &str, resolved: bool| -> Alert {
+        let na = NetAnalytics::in_memory(AnalyticsConfig {
+            thresholds: Thresholds {
+                learning_days: 0,
+                ..Thresholds::default()
+            },
+            ..AnalyticsConfig::default()
+        })
+        .unwrap();
+        let event = |kind: &str, to: &str, min: i64, fields: &[(&str, &str)]| {
+            let mut e = Event::new("sensor", "s1", "");
+            e.kind = kind.into();
+            e.time = t0 + time::Duration::minutes(min);
+            e.received = e.time;
+            e.src_ip = Some("10.10.52.10".into());
+            e.dst_ip = Some(to.into());
+            for (k, v) in fields {
+                e.fields.insert((*k).into(), (*v).into());
+            }
+            na.observe(&e).unwrap();
+        };
+        if resolved {
+            event(
+                "ndr.dns",
+                "10.10.52.1",
+                0,
+                &[
+                    ("dns.question.name", "api.cloud.example"),
+                    ("dns.question.type", "A"),
+                    ("dns.answers", dst),
+                ],
+            );
+        }
+        let to = [("destination.port", "443"), ("network.transport", "tcp")];
+        for i in 0..20 {
+            let mut hello = to.to_vec();
+            hello.push(("tls.client.server_name", "api.cloud.example"));
+            event("ndr.tls", dst, i, &hello);
+            event("ndr.conn", dst, i, &to);
+        }
+        let mut alerts = na.tick(t0 + time::Duration::minutes(21)).unwrap();
+        assert_eq!(alerts.len(), 1);
+        alerts.remove(0)
+    };
+    let screen = |field: &str, op: &str, value: &str| {
+        let s: Suppression = serde_json::from_value(json!({
+            "id": "cloud", "name": "Cloud", "rule": "ndr.beacon", "tag": "",
+            "conditions": [{"field": "ip", "op": "eq", "value": "10.10.52.10"}, {"field": field, "op": op, "value": value}],
+            "reason": "known", "author": "test", "created": "2026-12-25T00:00:00Z", "expires": null, "enabled": true
+        }))
+        .unwrap();
+        let a = AlertScreen::new();
+        assert!(a.set_suppressions(vec![s]).is_empty());
+        a
+    };
+    // Even when the events themselves carry a field of that name.
+    let events = |_: &[uuid::Uuid]| {
+        let mut e = Event::new("zeek", "s1", "");
+        e.fields
+            .insert("server_name".into(), "api.cloud.example".into());
+        vec![e]
+    };
+    let hit = |s: &AlertScreen, a: &Alert| {
+        s.suppressed_by(a, &events, &KnownGood::default(), t0)
+            .is_some()
+    };
+
+    let by_name = screen("server_name", "eq", "api.cloud.example");
+    let first = beacon("203.0.113.9", true);
+    assert!(hit(&by_name, &first));
+    assert!(
+        hit(&by_name, &beacon("198.51.100.77", true)),
+        "a new address"
+    );
+    let claimed = beacon("203.0.113.66", false);
+    assert!(claimed.summary.contains("api.cloud.example"));
+    assert!(!hit(&by_name, &claimed), "{}", claimed.summary);
+    assert!(!hit(&screen("server_name", "eq", "other.example"), &first));
+
+    let by_address = screen(
+        "summary",
+        "regex",
+        r"^10\.10\.52\.10 to (203\.0\.113\.9|203\.0\.113\.66):443/tcp:",
+    );
+    assert!(hit(&by_address, &first));
+    assert!(hit(&by_address, &claimed));
 }

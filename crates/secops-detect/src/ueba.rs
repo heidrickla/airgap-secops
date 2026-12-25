@@ -267,6 +267,7 @@ impl Ueba {
             entities,
             event_ids: vec![ev.id],
             summary,
+            server_name: None,
             incident_id: None,
         }
     }
@@ -342,6 +343,7 @@ impl Ueba {
                 summary: format!(
                     "{host} produced {count} events in one hour; its average is {mean:.1} (z-score {z:.1} over {n:.0} hours)"
                 ),
+                server_name: None,
                 incident_id: None,
             });
         }

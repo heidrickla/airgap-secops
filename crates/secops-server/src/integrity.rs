@@ -712,6 +712,7 @@ fn break_alert(report: &Report, host: &str) -> Alert {
         entities: vec![Entity::new(EntityKind::Host, host)],
         event_ids: Vec::new(),
         summary: format!("{n} integrity problem(s); first: {first}"),
+        server_name: None,
         incident_id: None,
     }
 }

@@ -217,6 +217,7 @@ pub fn retrohunt(
                 ioc.source,
                 ioc.confidence
             ),
+            server_name: None,
             incident_id: None,
         });
     }
