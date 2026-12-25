@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 secops-core.workspace = true
+secops-case.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 yaml_serde.workspace = true

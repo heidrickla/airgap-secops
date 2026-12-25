@@ -63,8 +63,8 @@ Piped queries report `truncated` at the scan limit or when output rows exceed th
 
 | Method | Path | Returns |
 |---|---|---|
-| GET | `/api/entities/risk?limit=` | `[{"entity","score","findings":n}]`, highest first |
-| GET | `/api/entities/{kind}:{value}` | `{"entity","score","findings":[Finding],"first_seen","last_seen","incidents":[Incident],"alerts":[Alert],"intel":[Ioc],"timeline":{"per_hour":[{"t","count"}],"events":[Event]}}`; `per_hour` covers 24 hours, `events` the latest 25 |
+| GET | `/api/entities/risk?limit=` | `[{"entity","score","findings":n}]`, highest first; explained findings are left out |
+| GET | `/api/entities/{kind}:{value}` | `{"entity","score","findings":[Finding],"first_seen","last_seen","incidents":[Incident],"alerts":[Alert],"intel":[Ioc],"timeline":{"per_hour":[{"t","count"}],"events":[Event]}}`; `per_hour` covers 24 hours, `events` the latest 25. `Finding` is `{"time","rule_id","title","risk","score","summary","alert_id","repeat_of"?,"explained"}`: `score` is what it counts for now, `repeat_of` the queued alert that counted a throttled repeat, and `explained` is true, with a `score` of 0, while the alert's incident is closed as benign or as a false positive |
 
 The entity timeline counts all matching retained events in the trailing 24 hours, including quiet hours with zero events. The latest 25 events are a separate sample. First and last activity use the full retention window.
 

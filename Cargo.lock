@@ -3442,6 +3442,7 @@ dependencies = [
  "proptest",
  "regex",
  "rusqlite",
+ "secops-case",
  "secops-core",
  "serde",
  "serde_json",

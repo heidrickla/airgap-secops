@@ -19,6 +19,7 @@
 - Broadcasts and multicast no longer count as external destinations.
 - A process name or a built-in account such as root no longer gathers risk from every host into one "Risk threshold exceeded" alert. The hosts still do.
 - One rule that keeps firing on one system no longer adds up to a "Risk threshold exceeded" alert by itself: each repeat counts half as much. Different findings on one system still add up in full.
+- Closing an incident as benign or as a false positive now takes its findings out of the risk scores, and reopening it puts them back. The entity page lists the findings behind a score and marks the explained ones. Findings of a true positive keep counting.
 
 ## 0.3.0 (2026-12-22)
 

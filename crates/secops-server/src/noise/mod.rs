@@ -268,12 +268,12 @@ impl App {
     }
 
     /// When the alert repeats an open one of the same rule and entities in
-    /// its throttle window, counts it there and returns true. The repeat is
+    /// its throttle window, counts it there and returns that alert's id. The repeat is
     /// kept as a `kind=alert suppressed=true throttled=true` event.
-    pub(crate) fn noise_throttled(&self, alert: &Alert, now: OffsetDateTime) -> bool {
+    pub(crate) fn noise_throttled(&self, alert: &Alert, now: OffsetDateTime) -> Option<Uuid> {
         let window = self.throttle_window(&alert.rule_id);
         if window == 0 {
-            return false;
+            return None;
         }
         let r = {
             let conn = self.db();
@@ -294,12 +294,12 @@ impl App {
                 if let Err(err) = self.store.append(&[e]) {
                     tracing::error!(error = %err, "throttled alert event not stored");
                 }
-                true
+                Some(into)
             }
-            Ok(None) => false,
+            Ok(None) => None,
             Err(err) => {
                 tracing::warn!(error = %err, rule = %alert.rule_id, "throttle check failed");
-                false
+                None
             }
         }
     }

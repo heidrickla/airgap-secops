@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tableHTML, card, statCard, pageTitle } from '../../ui/ui.js';
 import { shade } from '../../ui/pages/detections.js';
+import { findingRows } from '../../ui/pages/entities.js';
 
 const UI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../ui');
 const pages = fs.readdirSync(path.join(UI, 'pages')).filter((f) => f.endsWith('.js'));
@@ -70,4 +71,21 @@ test('ATT&CK shading grows with rule count and is zero for uncovered techniques'
   assert.equal(shade(0, 5), 0);
   assert.ok(shade(1, 5) < shade(3, 5) && shade(3, 5) < shade(5, 5));
   assert.ok(shade(5, 5) <= 0.6);
+});
+
+test('the entity page lists counting findings first and marks the explained ones', () => {
+  const f = (id, time, explained, extra = {}) => ({ time, rule_id: 'r', title: `<${id}>`, risk: 40, score: explained ? 0 : 20, summary: '', alert_id: id, explained, ...extra });
+  const rows = findingRows([
+    f('new-explained', '2026-12-25T06:00:00Z', true),
+    f('old', '2026-12-20T06:00:00Z', false),
+    f('repeat', '2026-12-24T06:00:00Z', false, { repeat_of: 'first' }),
+  ]);
+  assert.deepEqual(rows.map((r) => /&lt;(.*)&gt;/.exec(r[1])[1]), ['repeat', 'old', 'new-explained']);
+  assert.match(rows[0][1], /alerts\/first"/);
+  assert.equal(rows[0][2].h, '20');
+  assert.match(rows[2][2], /explained/);
+  const many = Array.from({ length: 300 }, (_, i) => f(`e${i}`, '2026-12-25T06:00:00Z', true));
+  const shown = findingRows([...many, f('counts', '2026-12-19T06:00:00Z', false)]);
+  assert.equal(shown.length, 100);
+  assert.match(shown[0][1], /counts/);
 });

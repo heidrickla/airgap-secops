@@ -519,13 +519,14 @@ export function createMock({ root = path.resolve(HERE, '../../ui'), now } = {}) 
     if (p === '/api/entities/risk') return send(200, riskList(st).slice(0, Number(Q.limit) || 50));
     if ((m = /^\/api\/entities\/(.+)$/.exec(p))) {
       const key = decodeURIComponent(m[1]);
-      const risk = riskList(st).find((r) => r.entity === key);
-      if (!risk) return send(404, { error: 'No such entity.' });
       const [kind, ...v] = key.split(':'); const value = v.join(':');
       const alerts = st.alerts.filter((a) => a.entities.some((e) => e.kind === kind && e.value === value));
+      if (!alerts.length) return send(404, { error: 'No such entity.' });
+      const risk = riskList(st).find((r) => r.entity === key) || { score: 0 };
+      const findings = alerts.filter((a) => a.risk).map((a) => ({ time: a.time, rule_id: a.rule_id, title: a.title, risk: a.risk, score: explained(st, a) ? 0 : a.risk, summary: a.summary, alert_id: a.id, explained: explained(st, a) }));
       const evs = st.events.filter((e) => [e.host, e.user, e.src_ip, e.dst_ip].includes(value));
       return send(200, {
-        entity: key, score: risk.score, first_seen: iso(st.now - 6 * 86400000), last_seen: evs[0] ? evs[0].time : iso(st.now),
+        entity: key, score: risk.score, findings, first_seen: iso(st.now - 6 * 86400000), last_seen: evs[0] ? evs[0].time : iso(st.now),
         incidents: st.incidents.filter((i) => alerts.some((a) => a.incident_id === i.id)), alerts,
         intel: st.iocs.filter((i) => i.value === value),
         timeline: { per_hour: Array.from({ length: 24 }, (_, i) => ({ t: iso(st.now - (23 - i) * 3600000), count: evs.filter((e) => Math.floor((st.now - new Date(e.time)) / 3600000) === 23 - i).length * 3 + (i % 3) })), events: evs.slice(0, 15) },
@@ -2095,9 +2096,13 @@ function noiseRoutes({ st, p, method, Q, body, send, admin, analyst, audit, me }
   return send(404, { error: 'No such noise route.' });
 }
 
+// A finding is explained when its alert's incident is closed as benign or as a false positive.
+const explained = (st, a) => ['closed_benign', 'closed_false_positive'].includes(st.incidents.find((i) => i.id === a.incident_id)?.status);
+
 function riskList(st) {
   const score = new Map();
   for (const a of st.alerts) for (const e of a.entities) {
+    if (explained(st, a)) continue;
     const k = `${e.kind}:${e.value}`;
     const cur = score.get(k) || { entity: k, score: 0, findings: 0 };
     cur.score += a.risk; cur.findings += 1; score.set(k, cur);

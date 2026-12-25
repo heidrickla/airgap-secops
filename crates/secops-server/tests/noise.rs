@@ -390,6 +390,9 @@ async fn noise_reduction_end_to_end() {
     assert!(!h2_incident, "no incident holds the suppressed alert");
     let list = s.get("/api/noise/suppressions").await;
     assert_eq!(list["suppressions"][0]["suppressed_24h"], 1);
+    let h2 = s.get("/api/entities/host:h2").await;
+    assert_eq!(h2["score"], 0.0, "a suppressed alert adds no risk");
+    assert_eq!(h2["findings"], json!([]));
 
     // Throttling: three repeats in the window make one alert counted three times.
     let r = s
@@ -429,6 +432,49 @@ async fn noise_reduction_end_to_end() {
             .await,
         2
     );
+
+    // Closing the incident as benign explains the alert and its two repeats;
+    // reopening it makes all three count again.
+    let risk = || async {
+        let page = s.get("/api/entities/host:h4").await;
+        let findings = page["findings"].as_array().unwrap().clone();
+        let board = s.get("/api/entities/risk?limit=1000").await;
+        let row = board
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["entity"] == "host:h4")
+            .cloned();
+        (page["score"].as_f64().unwrap(), findings, row)
+    };
+    let (open_score, findings, row) = risk().await;
+    assert!(open_score > 0.0);
+    assert_eq!(findings.len(), 3);
+    assert!(findings.iter().all(|f| f["explained"] == false));
+    assert_eq!(row.expect("h4 on the leaderboard")["findings"], 3);
+    let h4 = s.alerts("new-listening-service", "host:h4").await;
+    let incident = h4[0]["incident_id"].as_str().unwrap().to_owned();
+    let path = format!("/api/incidents/{incident}");
+    let r = s
+        .call(
+            Method::PATCH,
+            &path,
+            Some(json!({"status": "closed_benign"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let (score, findings, row) = risk().await;
+    assert_eq!(score, 0.0);
+    assert_eq!(findings.len(), 3, "still listed");
+    assert!(findings.iter().all(|f| f["explained"] == true));
+    assert!(row.is_none(), "{row:?}");
+    let r = s
+        .call(Method::PATCH, &path, Some(json!({"status": "active"})))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let (score, findings, _) = risk().await;
+    assert!((score - open_score).abs() < 0.2, "{score} {open_score}");
+    assert!(findings.iter().all(|f| f["explained"] == false));
 
     // Known-good: an expected service silences the SSH port rule for that
     // pair only, and address entries reach the network analytics.

@@ -626,15 +626,17 @@ impl App {
             let learned = learn.and_then(|(scope, internal)| {
                 self.baseline_observe(&alert, &scope, internal, false, now)
             });
-            match self.rba.record(&alert) {
+            // A repeat inside its throttle window counts on the open alert, and its risk goes by
+            // that alert's incident.
+            let repeat_of = self.noise_throttled(&alert, now);
+            match self.rba.record(&alert, repeat_of) {
                 Ok(more) => queue.extend(more),
                 Err(e) => tracing::warn!(error = %e, rule = %alert.rule_id, "risk scoring failed"),
             }
-            let keys = crate::xdr::join_keys(self, &alert, batch);
-            // A repeat inside its throttle window counts on the open alert.
-            if self.noise_throttled(&alert, now) {
+            if repeat_of.is_some() {
                 continue;
             }
+            let keys = crate::xdr::join_keys(self, &alert, batch);
             let outcome = {
                 let conn = self.db();
                 let shared = &self.noise.shared;

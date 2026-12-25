@@ -195,7 +195,7 @@ test('shapes match docs/API.md on the aggregate routes', async () => {
   assert.deepEqual(Object.keys(inc).sort(), ['alerts', 'graph', 'incident', 'timeline']);
   assert.ok(inc.graph.nodes.some((n) => n.type === 'alert') && inc.graph.nodes.some((n) => n.type === 'entity'));
   const ent = (await call(s, 'GET', '/api/entities/user:root')).body;
-  assert.deepEqual(Object.keys(ent).sort(), ['alerts', 'entity', 'first_seen', 'incidents', 'intel', 'last_seen', 'score', 'timeline']);
+  assert.deepEqual(Object.keys(ent).sort(), ['alerts', 'entity', 'findings', 'first_seen', 'incidents', 'intel', 'last_seen', 'score', 'timeline']);
   assert.deepEqual(Object.keys(ent.timeline).sort(), ['events', 'per_hour']);
   const src = (await call(s, 'GET', '/api/sources')).body;
   assert.deepEqual(Object.keys(src).sort(), ['by_source', 'graylog', 'listeners', 'retention']);

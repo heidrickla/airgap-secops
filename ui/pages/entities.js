@@ -6,6 +6,28 @@ import { enrichable } from '../intel-lib.js';
 import { enrichCard } from '../intel/enrich.js';
 import { locationCard } from '../geo-admin.js';
 
+const SHOWN = 100;
+
+// The findings behind the score: those that count first, then newest first.
+export function findingRows(findings) {
+  return [...findings]
+    .sort((a, b) => a.explained - b.explained || new Date(b.time) - new Date(a.time))
+    .slice(0, SHOWN)
+    .map((f) => [
+      { h: esc(ago(f.time)), c: 'm' },
+      `<a href="${buildHash(['alerts', f.repeat_of || f.alert_id])}">${esc(f.title)}</a>`,
+      f.explained ? '<span class="badge unk">explained</span>' : { h: fmtNum(f.score), c: 'n' },
+    ]);
+}
+
+function findingCard(findings) {
+  const explained = findings.filter((f) => f.explained).length;
+  const counts = [`${findings.length - explained} count`, `${explained} explained`];
+  if (findings.length > SHOWN) counts.push(`${SHOWN} shown`);
+  return card('Risk findings', tableHTML({ head: ['Time', 'Finding', 'Counts for'], empty: 'None in the last 7 days.', rows: findingRows(findings) })
+    + '<p class="faint small">A finding whose incident is closed as benign or as a false positive is explained and adds no risk.</p>', { cls: 's12', right: counts.join(', ') });
+}
+
 async function board(el) {
   const rows = await api.get('/api/entities/risk?limit=100');
   const max = Math.max(...rows.map((r) => r.score), 1);
@@ -15,7 +37,7 @@ async function board(el) {
     const shown = rows.filter((r) => !kind || r.entity.startsWith(kind + ':'));
     $('#tbl', el).innerHTML = tableHTML({
       head: ['#', 'Entity', 'Risk', '', 'Findings'],
-      empty: 'No entity carries risk. Scores rise as alerts fire and decay with a 24 hour half-life.',
+      empty: 'No entity carries risk. Scores rise as alerts fire, decay with a 24 hour half-life and drop when an incident is closed as benign or as a false positive.',
       rows: shown.map((r, i) => [
         { h: String(i + 1), c: 'n' },
         `<a class="ent" href="${entityHref(r.entity)}">${esc(r.entity)}</a>`,
@@ -50,6 +72,7 @@ async function page(el, ent) {
       ${card('Activity', columnsSVG(d.timeline.per_hour), { cls: 's12', right: 'events per hour' })}
       ${card('Recent events', tableHTML({ head: ['Time', 'Host', 'Message'], empty: 'No events in the retention window.', rows: ev.map((e) => [{ h: esc(fmtTime(e.time)), c: 'm' }, esc(e.host), { h: esc(e.message), c: 'wrap-any' }]) }), { cls: 's8' })}
       ${card('Related incidents', tableHTML({ head: ['ID', 'Title', 'Status'], empty: 'None.', rows: d.incidents.map((i) => [{ h: `<a href="${buildHash(['incidents', i.id])}">${incNumber(i.number)}</a>`, c: 'm' }, esc(i.title), statusBadge(i.status)]) }), { cls: 's4' })}
+      ${findingCard(d.findings)}
       ${card('Alerts', tableHTML({ head: ['Time', 'Severity', 'Alert'], empty: 'None.', rows: d.alerts.map((a) => [{ h: esc(ago(a.time)), c: 'm' }, sevBadge(a.severity), `<a href="${buildHash(['alerts', a.id])}">${esc(a.title)}</a>`]) }), { cls: 's6' })}
       ${card('Threat intel', tableHTML({ head: ['Type', 'Value', 'Source', 'Severity'], empty: 'No indicators match this entity.', rows: d.intel.map((i) => [esc(i.type), { h: esc(i.value), c: 'm wrap-any' }, esc(i.source), sevBadge(i.severity)]) }), { cls: 's6' })}
     </div>`;
