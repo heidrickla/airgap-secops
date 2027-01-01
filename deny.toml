@@ -1,0 +1,22 @@
+# Rust dependencies for the server, sensors, agents and build tools.
+[licenses]
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+exceptions = [
+    { crate = "smartstring@1.0.1", allow = ["MPL-2.0"] },
+    { crate = "tiny-keccak@2.0.2", allow = ["CC0-1.0"] },
+    { crate = "webpki-roots@1.0.12", allow = ["CDLA-Permissive-2.0"] },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
